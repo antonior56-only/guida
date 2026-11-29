@@ -36,7 +36,8 @@ function migrate(d) {
       if (!d.siti.some(x => x.id === def.id)) d.siti.push(structuredClone(def));
     });
   }
-  d.versione = 4;
+  d.pacchetti ??= [];
+  d.versione = 5;
   d.profilo = { ...structuredClone(DEFAULT_DB.profilo), ...(d.profilo || {}) };
   d.profilo.tariffe = { ...DEFAULT_DB.profilo.tariffe, ...(d.profilo.tariffe || {}) };
   d.seq ??= 1;
@@ -100,11 +101,12 @@ const minuti = hhmm => { const [h, m] = (hhmm || '09:00').split(':').map(Number)
 const intervallo = s => { const a = minuti(s.ora); return [a, a + durataOre(s) * 60]; };
 const oraFine = s => { const e = intervallo(s)[1]; return String(Math.floor(e / 60) % 24).padStart(2, '0') + ':' + String(e % 60).padStart(2, '0'); };
 const attivo = s => s.stato !== 'annullata';
+const occupaAgenda = s => attivo(s) && !s.isPenale; // una cancellazione con penale si fattura ma libera lo slot in agenda
 
 function conflitti(s) {
-  if (!attivo(s) || !s.data) return [];
+  if (!occupaAgenda(s) || !s.data) return [];
   const [a1, b1] = intervallo(s);
-  return db.servizi.filter(o => o.id !== s.id && attivo(o) && o.data === s.data && (() => {
+  return db.servizi.filter(o => o.id !== s.id && occupaAgenda(o) && o.data === s.data && (() => {
     const [a2, b2] = intervallo(o);
     return a1 < b2 && a2 < b1;
   })());
@@ -128,16 +130,26 @@ const haPrezzoManuale = s => s.prezzoManuale !== '' && s.prezzoManuale != null;
 
 function calcola(s) {
   const t = tariffePer(s);
+  const p = db.profilo || {};
   const base = num(s.durata === 'intera' ? t.intera : t.mezza);
   const extra = num(s.oreExtra) * num(t.oraExtra);
   const lingua = s.suppLingua ? num(t.lingua) : 0;
   const festivo = s.festivo ? (base + extra + lingua) * num(t.festivoPct) / 100 : 0;
-  const guida = base + extra + lingua + festivo;
+  const guidaPiena = base + extra + lingua + festivo;
+  const pctPenale = s.isPenale ? (num(s.penalePct) || 50) : 100;
+  const guida = s.isPenale ? guidaPiena * pctPenale / 100 : guidaPiena;
+  const whispers = !s.isPenale && s.whispersInclusi ? num(s.whispersCosto) : 0;
   const ingressiPP = (s.tappe || []).reduce((a, id) => a + num(sito(id)?.costo), 0);
-  const ingressi = s.ingressiInclusi ? ingressiPP * num(s.pax) : 0;
-  const calcolato = guida + ingressi;
-  const totale = haPrezzoManuale(s) ? num(s.prezzoManuale) : calcolato;
-  return { t, base, extra, lingua, festivo, guida, ingressiPP, ingressi, calcolato, totale };
+  const ingressi = !s.isPenale && s.ingressiInclusi ? ingressiPP * num(s.pax) : 0;
+  const calcolato = guida + whispers + ingressi;
+  const imponibile = haPrezzoManuale(s) ? num(s.prezzoManuale) : calcolato;
+  const regime = p.regimeFiscale || 'forfettario';
+  const iva = regime === 'ordinario' ? imponibile * (num(p.ivaPct) || 22) / 100 : 0;
+  const bollo = regime !== 'ordinario' && p.bolloCliente && imponibile > 77.47 ? 2 : 0;
+  const totale = imponibile + iva + bollo;
+  const ritenuta = regime === 'ritenuta' ? imponibile * (num(p.ritenutaPct) || 20) / 100 : 0;
+  const netto = totale - ritenuta;
+  return { t, base, extra, lingua, festivo, guidaPiena, pctPenale, guida, whispers, ingressiPP, ingressi, calcolato, imponibile, regime, iva, bollo, ritenuta, netto, totale };
 }
 
 function durataTappe(s) { return (s.tappe || []).reduce((a, id) => a + num(sito(id)?.durata), 0); }
@@ -169,8 +181,8 @@ function card(s) {
   const c = conflitti(s);
   const titolo = s.titolo || percorsoTesto(s) || 'Itinerario da definire';
   return `<a class="card st-${s.stato}" href="#/servizio/${s.id}">
-    <div class="card-h"><strong>${fmtData(s.data)} · ${esc(s.ora)}–${oraFine(s)}</strong><span class="badge b-${s.stato}">${statoLabel(s.stato)}</span></div>
-    <div>${esc(ag?.nome || '— agenzia non indicata')} · ${s.pax || '?'} pax · ${esc(s.lingua || '')}</div>
+    <div class="card-h"><strong>${fmtData(s.data)} · ${esc(s.ora)}–${oraFine(s)}</strong><span class="badge b-${s.stato}">${s.isPenale ? `⚖️ Penale ${num(s.penalePct) || 50}% · ` : ''}${statoLabel(s.stato)}</span></div>
+    <div>${esc(ag?.nome || '— agenzia non indicata')} · ${s.pax || '?'} pax · ${esc(s.lingua || '')}${s.whispers && s.whispers !== 'nessuno' ? ' · 🎧' : ''}</div>
     <div class="muted">${esc(titolo)}</div>
     ${c.length ? `<div class="warn">⚠️ Si sovrappone a ${c.length} altro/i servizio/i</div>` : ''}
   </a>`;
@@ -181,7 +193,8 @@ const lista = (arr, vuoto = 'Nessun servizio') => arr.length ? `<div class="card
 const routes = {
   dashboard: vDashboard, richieste: vRichieste, agenda: vAgenda, agenzie: vAgenzie,
   siti: vSiti, impostazioni: vImpostazioni, servizio: vServizio, preventivo: vPreventivo,
-  tour: p => vTour(p) // definita in tour.js
+  tour: p => vTour(p), // definita in tour.js
+  statistiche: p => vStatistiche(p) // definita in extra.js
 };
 function render() {
   const [r, p] = (location.hash.slice(2) || 'dashboard').split('/');
@@ -232,11 +245,17 @@ function vDashboard() {
     <section class="panel"><h2>Oggi · ${fmtData(oggi)}</h2>
       ${diOggi.filter(s => s.stato === 'confermata').map(s => `<a class="bigbtn go" href="#/tour/${s.id}"><b>▶ Modalità tour · ${esc(s.ora)} ${esc(s.titolo || percorsoTesto(s) || '')}</b><span>${esc(agenzia(s.agenziaId)?.nome || '')} · ${s.pax || '?'} pax${s.tour?.avviatoIl && !s.tour?.chiusoIl ? ' · IN CORSO' : s.tour?.chiusoIl ? ' · concluso' : ''}</span></a>`).join('')}
       ${lista(diOggi, 'Nessun servizio oggi')}</section>
-    <section class="panel"><h2>Domani</h2>${lista(diDomani, 'Nessun servizio domani')}</section>
+    <section class="panel">
+      <div class="row between"><h2>Domani · ${fmtData(domani)}</h2>
+        ${diDomani.length ? `<div class="row wrap">${diDomani.map(s => `<button type="button" class="btn small" data-vigilia="${s.id}">📲 Vigilia ${esc(s.ora)} (${esc(agenzia(s.agenziaId)?.nome || 'gruppo')})</button>`).join('')}</div>` : ''}
+      </div>
+      ${lista(diDomani, 'Nessun servizio domani')}
+    </section>
     <section class="panel"><h2>Prossimi 7 giorni (confermati)</h2>${lista(prossimi, 'Niente in programma')}</section>
     <section class="panel"><h2>Nuove richieste da preventivare</h2>${lista(daPrev, 'Tutto preventivato 👍')}</section>
   `;
   $('#btnEsempio')?.addEventListener('click', caricaEsempio);
+  $$('[data-vigilia]').forEach(b => b.addEventListener('click', () => apriModaleVigilia(b.dataset.vigilia)));
 }
 
 function caricaEsempio() {
@@ -297,10 +316,13 @@ function vServizio(id) {
   const s = nuovo ? {
     id: uid(), stato: 'nuova', fonte: 'whatsapp', agenziaId: db.agenzie[0]?.id || '', rifAgenzia: '',
     data: addDays(oggiISO(), 1), ora: '09:00', durata: 'mezza', oreExtra: 0, pax: '', lingua: 'Inglese',
-    puntoIncontro: '', titolo: '', tappe: [], suppLingua: false, festivo: false, ingressiInclusi: false, prezzoManuale: '',
+    puntoIncontro: '', titolo: '', tappe: [], slots: {}, whispers: 'nessuno', whispersNote: '', whispersCosto: '', whispersInclusi: false,
+    isPenale: false, penalePct: 50, suppLingua: false, festivo: false, ingressiInclusi: false, prezzoManuale: '',
     contatto: '', telContatto: '', autista: '', esigenze: '', note: '', testoOriginale: ''
   } : structuredClone(orig);
   let tappe = [...(s.tappe || [])];
+  let slots = structuredClone(s.slots || {});
+  const tuttiPacchetti = () => [...PACCHETTI_TOUR, ...(db.pacchetti || [])];
 
   const zone = [...new Set(db.siti.map(x => x.zona))];
   const agOpts = [['', '— seleziona —'], ...db.agenzie.map(a => [a.id, a.nome])];
@@ -310,9 +332,13 @@ function vServizio(id) {
     <div class="col">
       <section class="panel">
         <div class="row between"><h2>${nuovo ? 'Nuova richiesta' : 'Servizio'}</h2>
-          ${!nuovo ? `<div class="row"><a class="btn primary" href="#/tour/${s.id}">🚶 Modalità tour</a><a class="btn" href="#/preventivo/${s.id}">📄 Preventivo</a><button type="button" class="btn" id="btnDup">⧉ Duplica</button></div>` : ''}
+          ${!nuovo ? `<div class="row wrap"><a class="btn primary" href="#/tour/${s.id}">🚶 Modalità tour</a><a class="btn" href="#/preventivo/${s.id}">📄 Preventivo</a><button type="button" class="btn" id="btnVigiliaServ">📲 Vigilia</button><button type="button" class="btn" id="btnDup">⧉ Duplica</button></div>` : ''}
         </div>
-        ${field('📋 Testo originale (incolla qui il messaggio WhatsApp o l\'email)', ta('testoOriginale', s.testoOriginale, 4, 'placeholder="Incolla il messaggio dell\'agenzia: resta salvato come riferimento"'))}
+        <div class="row between" style="margin-bottom:4px">
+          <span class="small muted"><b>📋 Testo originale</b> (incolla WhatsApp o email ricevuta)</span>
+          <button type="button" class="btn small" id="btnEstrai">🪄 Compila campi dal testo (Gemini)</button>
+        </div>
+        ${ta('testoOriginale', s.testoOriginale, 4, 'placeholder="Incolla il messaggio dell\'agenzia: resta salvato come riferimento e puoi estrarre i dati in automatico"')}
         <div class="row wrap">
           ${field('Arrivata via', sel('fonte', s.fonte, FONTI))}
           ${field('Agenzia', `<div class="row">${sel('agenziaId', s.agenziaId, agOpts)}<button type="button" class="btn small" id="btnNuovaAg" title="Nuova agenzia">+</button></div>`, 'grow')}
@@ -345,6 +371,16 @@ function vServizio(id) {
           ${field('Orario limite rientro (nave/volo)', inp('orarioLimite', s.orarioLimite, 'time'))}
         </div>
         ${field('Esigenze speciali (mobilità, allergie, bambini…)', inp('esigenze', s.esigenze))}
+        <div class="row wrap">
+          ${field('🎧 Radioguide (whispers)', sel('whispers', s.whispers || 'nessuno', [
+            ['nessuno', 'Non previste'],
+            ['agenzia', 'Fornite da agenzia / capogruppo'],
+            ['noleggio', 'Noleggio fornitore locale'],
+            ['propri', 'Proprie della guida']
+          ]))}
+          ${field('Fornitore / consegna whispers', inp('whispersNote', s.whispersNote, 'text', 'placeholder="es. AudioTour consegna porto 08:45"'), 'grow')}
+          ${field('Costo whispers €', inp('whispersCosto', s.whispersCosto, 'number', 'step="0.01" min="0"'))}
+        </div>
         ${field('Lista partecipanti (un nome per riga, facoltativa – serve per l\'appello in modalità tour)', ta('nomi', s.nomi, 3))}
       </section>
 
@@ -358,6 +394,13 @@ function vServizio(id) {
             <button type="button" class="btn small" id="btnAiServ">✨ Gemini AI</button>
           </div>
         </div>
+        <div class="row wrap">
+          ${field('📦 Carica itinerario tipo (pacchetto pronto)', `<select id="selPacchetto">
+            <option value="">— Scegli un pacchetto classico o personalizzato —</option>
+            ${tuttiPacchetti().map(pk => `<option value="${esc(pk.id)}">${esc(pk.titolo)} (${pk.durata === 'intera' ? '8h' : '4h'} · ${pk.tappe.length} tappe)</option>`).join('')}
+          </select>`, 'grow')}
+          <button type="button" class="btn small" id="btnSalvaPacchetto" style="margin-bottom:10px" title="Salva le tappe attualmente selezionate come tuo pacchetto riutilizzabile">💾 Salva come pacchetto</button>
+        </div>
         ${field('Titolo del tour (facoltativo)', inp('titolo', s.titolo, 'text', 'placeholder="es. Palermo arabo-normanna"'))}
         <div id="percorso" class="percorso" style="margin:0 0 12px"></div>
         <p class="muted small" style="margin:6px 0">➕ <b>Aggiungi o rimuovi siti dal catalogo</b> (spuntali qui sotto; l'ordine si gestisce nel riquadro qui sopra con <b>🧭 Ottimizza ordine</b> o coi tasti <b>↑ Su</b> / <b>↓ Giù</b>):</p>
@@ -368,7 +411,10 @@ function vServizio(id) {
       </section>
 
       <section class="panel">
-        <h3>Note</h3>
+        <div class="row between">
+          <h3>Note</h3>
+          <button type="button" class="btn small" id="micNote" title="Detta a voce le note">🎤 Detta nota</button>
+        </div>
         ${ta('note', s.note, 3, 'placeholder="Note interne (non compaiono nel preventivo)"')}
       </section>
     </div>
@@ -380,7 +426,13 @@ function vServizio(id) {
         <h3>Prezzo</h3>
         ${chk('suppLingua', s.suppLingua, 'Supplemento lingua')}
         ${chk('festivo', s.festivo, 'Festivo / domenica')}
+        ${chk('whispersInclusi', s.whispersInclusi, 'Addebita radioguide (whispers)')}
         ${chk('ingressiInclusi', s.ingressiInclusi, 'Ingressi inclusi nel prezzo')}
+        <details ${s.isPenale ? 'open' : ''} style="margin:6px 0">
+          <summary class="small">⚖️ Cancellazione sotto data / No-show</summary>
+          ${chk('isPenale', s.isPenale, 'Applica penale di cancellazione (libera lo slot in agenda)')}
+          ${field('Percentuale penale %', inp('penalePct', s.penalePct ?? 50, 'number', 'min="0" max="100" step="5"'))}
+        </details>
         <div id="riepilogo"></div>
         ${field('Prezzo concordato (lascia vuoto per usare il calcolo)', inp('prezzoManuale', s.prezzoManuale, 'number', 'step="0.01" min="0"'))}
         <details ${['fatturata', 'pagata', 'svolta'].includes(s.stato) ? 'open' : ''}>
@@ -402,6 +454,7 @@ function vServizio(id) {
   const read = () => {
     const o = formData(form);
     o.tappe = tappe;
+    o.slots = slots;
     o.pax = num(o.pax) || '';
     o.oreExtra = num(o.oreExtra);
     return o;
@@ -426,11 +479,13 @@ function vServizio(id) {
     const av = [];
     confl.forEach(o => av.push(`⚠️ Sovrapposto a: <a href="#/servizio/${o.id}">${esc(agenzia(o.agenziaId)?.nome || 'servizio')} ${esc(o.ora)}–${oraFine(o)}</a>`));
     chiusi.forEach(m => av.push(`🚫 ${esc(m)}`));
+    avvisiDataCritica(cur.data, tappe).forEach(m => av.push(m));
     sim.steps.filter(st => st.esito === 'fuori_orario').forEach(st =>
-      av.push(`⏰ <b>${esc(st.st.nome)}</b>: arrivo previsto ${fmtOrario(st.arrivo)}–${fmtOrario(st.fine)}, fuori fascia d'apertura (${esc(st.orariTesto)}). Prova <b>🧭 Ottimizza ordine</b>.`)
+      av.push(`⏰ <b>${esc(st.st.nome)}</b>: arrivo previsto ${fmtOrario(st.arrivo)}–${fmtOrario(st.fine)}, fuori orario/slot (${esc(st.notaOrario || st.orariTesto)}).`)
     );
-    if (minTotStimati > minDisp) av.push(`⏱️ Visite (${minTappe}') + spostamenti (~${sim.totSpost}') richiedono circa ${Math.round(minTotStimati / 6) / 10}h su ${durataOre(cur)}h previste.`);
+    if (!cur.isPenale && minTotStimati > minDisp) av.push(`⏱️ Visite (${minTappe}') + spostamenti (~${sim.totSpost}') richiedono circa ${Math.round(minTotStimati / 6) / 10}h su ${durataOre(cur)}h previste.`);
     if (cur.data && cur.data < oggiISO() && ['nuova', 'preventivata'].includes(cur.stato)) av.push('📆 La data è già passata.');
+    if (cur.isPenale) av.push(`⚖️ Penale attiva (${c.pctPenale}%): lo slot in agenda risulta libero per altri servizi.`);
     $('#avvisi').innerHTML = av.length ? `<div class="warn">${av.join('<br>')}</div>` : `<div class="ok">✅ Nessun conflitto · fine servizio ${oraFine(cur)}${tappe.length ? ` (fine tappe ~${fmtOrario(sim.fineTotale)})` : ''}</div>`;
 
     $('#riepilogo').innerHTML = `<table class="tot">
@@ -438,9 +493,14 @@ function vServizio(id) {
       ${c.extra ? `<tr><td>Ore extra (${cur.oreExtra} × ${eur(c.t.oraExtra)})</td><td>${eur(c.extra)}</td></tr>` : ''}
       ${c.lingua ? `<tr><td>Supplemento lingua</td><td>${eur(c.lingua)}</td></tr>` : ''}
       ${c.festivo ? `<tr><td>Festivo (+${c.t.festivoPct}%)</td><td>${eur(c.festivo)}</td></tr>` : ''}
-      ${cur.ingressiInclusi ? `<tr><td>Ingressi (${eur(c.ingressiPP)} × ${cur.pax || 0} pax)</td><td>${eur(c.ingressi)}</td></tr>` : ''}
+      ${cur.isPenale ? `<tr><td>Riduzione penale (${c.pctPenale}%)</td><td>${eur(c.guida - c.guidaPiena)}</td></tr>` : ''}
+      ${c.whispers ? `<tr><td>Radioguide (whispers)</td><td>${eur(c.whispers)}</td></tr>` : ''}
+      ${cur.ingressiInclusi && !cur.isPenale ? `<tr><td>Ingressi (${eur(c.ingressiPP)} × ${cur.pax || 0} pax)</td><td>${eur(c.ingressi)}</td></tr>` : ''}
+      ${c.iva ? `<tr><td>IVA (${db.profilo.ivaPct || 22}%)</td><td>${eur(c.iva)}</td></tr>` : ''}
+      ${c.bollo ? `<tr><td>Marca da bollo virtuale</td><td>${eur(c.bollo)}</td></tr>` : ''}
       <tr class="big"><td>Totale${haPrezzoManuale(cur) ? ' (concordato)' : ''}</td><td>${eur(c.totale)}</td></tr>
-      ${haPrezzoManuale(cur) ? `<tr class="muted"><td>Calcolato da listino</td><td>${eur(c.calcolato)}</td></tr>` : ''}
+      ${c.ritenuta ? `<tr class="muted"><td>Ritenuta d'acconto (−${db.profilo.ritenutaPct || 20}%) · Netto</td><td>${eur(c.netto)}</td></tr>` : ''}
+      ${haPrezzoManuale(cur) ? `<tr class="muted"><td>Calcolato da listino</td><td>${eur(c.calcolato + c.iva + c.bollo)}</td></tr>` : ''}
     </table>
     ${!cur.ingressiInclusi && c.ingressiPP ? `<p class="muted small">Ingressi stimati a carico turisti/agenzia: ${eur(c.ingressiPP)} a persona.</p>` : ''}`;
 
@@ -460,6 +520,11 @@ function vServizio(id) {
                 ${u ? `<a href="${esc(u)}" target="_blank" rel="noopener" title="Verifica orari sul sito ufficiale (${esc(dominioUrl(u))})">🌐</a>` : ''}
               </div>
               ${x.notaOrario ? `<div class="small muted">${esc(x.notaOrario)}</div>` : ''}
+              <div class="slot-inline small">
+                <span>🎟️ Slot:</span>
+                <input type="time" data-slot-ora="${esc(x.id)}" value="${esc(slots[x.id]?.ora || '')}" title="Orario slot prenotato tassativo">
+                <input type="text" data-slot-cod="${esc(x.id)}" value="${esc(slots[x.id]?.codice || '')}" placeholder="Cod. prenotazione / PNR">
+              </div>
             </div>
             <div class="sc-act">
               <button type="button" class="btn small" data-move="${i}:-1" ${i === 0 ? 'disabled' : ''} title="Sposta su (anticipa tappa)">↑ Su</button>
@@ -490,13 +555,25 @@ function vServizio(id) {
       if (cb) cb.checked = false;
       upd();
     });
+    $$('[data-slot-ora]', $('#percorso')).forEach(inpEl => inpEl.onchange = () => {
+      const idS = inpEl.dataset.slotOra;
+      slots[idS] = { ...(slots[idS] || {}), ora: inpEl.value };
+      if (!slots[idS].ora && !slots[idS].codice) delete slots[idS];
+      upd();
+    });
+    $$('[data-slot-cod]', $('#percorso')).forEach(inpEl => inpEl.onchange = () => {
+      const idS = inpEl.dataset.slotCod;
+      slots[idS] = { ...(slots[idS] || {}), codice: inpEl.value.trim() };
+      if (!slots[idS].ora && !slots[idS].codice) delete slots[idS];
+      upd();
+    });
 
     const sc = scadenzaPagamento(cur);
     $('#scadenza').innerHTML = sc ? `Scadenza pagamento: <b>${fmtData(sc)}</b>` : '';
   };
 
-  form.addEventListener('input', upd);
-  form.addEventListener('change', upd);
+  form.addEventListener('input', e => { if (!e.target.dataset.slotOra && !e.target.dataset.slotCod) upd(); });
+  form.addEventListener('change', e => { if (!e.target.dataset.slotOra && !e.target.dataset.slotCod) upd(); });
   $$('[data-sito]', form).forEach(cb => cb.addEventListener('change', () => {
     const v = cb.dataset.sito;
     tappe = cb.checked ? [...tappe, v] : tappe.filter(x => x !== v);
@@ -504,7 +581,7 @@ function vServizio(id) {
   }));
   form.elements['data'].addEventListener('change', () => {
     const d = form.elements['data'].value;
-    if (d && new Date(d + 'T00:00').getDay() === 0) form.elements['festivo'].checked = true;
+    if (d && isFestivoItaliano(d)) form.elements['festivo'].checked = true;
     upd();
   });
   form.elements['stato'].addEventListener('change', () => {
@@ -512,6 +589,76 @@ function vServizio(id) {
     if (form.elements['stato'].value === 'fatturata' && !form.elements['dataFattura'].value) form.elements['dataFattura'].value = oggiISO();
     upd();
   });
+  collegaDettatura($('#micNote'), form.elements['note']);
+  $('#btnVigiliaServ')?.addEventListener('click', () => apriModaleVigilia({ ...s, ...read() }));
+
+  $('#btnEstrai').addEventListener('click', async () => {
+    const txt = form.elements['testoOriginale'].value;
+    try {
+      toast('🪄 Gemini sta leggendo il messaggio…');
+      const d = await estraiDatiDaMessaggio(txt);
+      if (d.agenziaId && agenzia(d.agenziaId)) form.elements['agenziaId'].value = d.agenziaId;
+      else if (d.agenziaNome) {
+        const trovata = db.agenzie.find(a => a.nome.toLowerCase().includes(d.agenziaNome.toLowerCase()) || d.agenziaNome.toLowerCase().includes(a.nome.toLowerCase()));
+        if (trovata) form.elements['agenziaId'].value = trovata.id;
+      }
+      if (d.rifAgenzia) form.elements['rifAgenzia'].value = d.rifAgenzia;
+      if (d.data && /^\d{4}-\d{2}-\d{2}$/.test(d.data)) {
+        form.elements['data'].value = d.data;
+        if (isFestivoItaliano(d.data)) form.elements['festivo'].checked = true;
+      }
+      if (d.ora && /^\d{2}:\d{2}$/.test(d.ora)) form.elements['ora'].value = d.ora;
+      if (d.durata === 'intera' || d.durata === 'mezza') form.elements['durata'].value = d.durata;
+      if (num(d.pax) > 0) form.elements['pax'].value = num(d.pax);
+      if (d.lingua && LINGUE.includes(d.lingua)) form.elements['lingua'].value = d.lingua;
+      if (d.puntoIncontro) form.elements['puntoIncontro'].value = d.puntoIncontro;
+      if (d.titolo) form.elements['titolo'].value = d.titolo;
+      if (d.contatto) form.elements['contatto'].value = d.contatto;
+      if (d.telContatto) form.elements['telContatto'].value = d.telContatto;
+      if (d.autista) form.elements['autista'].value = d.autista;
+      if (d.telAutista) form.elements['telAutista'].value = d.telAutista;
+      if (d.orarioLimite && /^\d{2}:\d{2}$/.test(d.orarioLimite)) form.elements['orarioLimite'].value = d.orarioLimite;
+      if (d.whispers && ['nessuno', 'agenzia', 'noleggio', 'propri'].includes(d.whispers)) form.elements['whispers'].value = d.whispers;
+      if (d.esigenze) form.elements['esigenze'].value = d.esigenze;
+      if (d.note && !form.elements['note'].value) form.elements['note'].value = d.note;
+      if (Array.isArray(d.tappe) && d.tappe.length) {
+        const valide = d.tappe.filter(id => sito(id));
+        if (valide.length) {
+          tappe = valide;
+          $$('[data-sito]', form).forEach(cb => { cb.checked = tappe.includes(cb.dataset.sito); });
+        }
+      }
+      upd();
+      toast('🪄 Campi compilati automaticamente! Controlla e salva.');
+    } catch (e) {
+      alert(e.message);
+    }
+  });
+
+  $('#selPacchetto').addEventListener('change', e => {
+    const pk = tuttiPacchetti().find(x => x.id === e.target.value);
+    if (!pk) return;
+    tappe = pk.tappe.filter(id => sito(id));
+    $$('[data-sito]', form).forEach(cb => { cb.checked = tappe.includes(cb.dataset.sito); });
+    if (!form.elements['titolo'].value.trim()) form.elements['titolo'].value = pk.titolo;
+    form.elements['durata'].value = pk.durata;
+    upd();
+    toast(`📦 Caricato pacchetto "${pk.titolo}"`);
+    e.target.value = '';
+  });
+
+  $('#btnSalvaPacchetto').addEventListener('click', () => {
+    if (!tappe.length) { toast('Seleziona prima le tappe da salvare nel pacchetto'); return; }
+    const tit = prompt('Nome del nuovo pacchetto itinerario:', form.elements['titolo'].value.trim() || 'Mio itinerario');
+    if (!tit) return;
+    db.pacchetti ??= [];
+    db.pacchetti.push({ id: 'pk_' + uid(), titolo: tit.trim(), durata: form.elements['durata'].value, tappe: [...tappe] });
+    save();
+    $('#selPacchetto').innerHTML = `<option value="">— Scegli un pacchetto classico o personalizzato —</option>` +
+      tuttiPacchetti().map(pk => `<option value="${esc(pk.id)}">${esc(pk.titolo)} (${pk.durata === 'intera' ? '8h' : '4h'} · ${pk.tappe.length} tappe)</option>`).join('');
+    toast('💾 Pacchetto salvato e disponibile nel menu!');
+  });
+
   const localizzaPuntoIncontro = async silenzioso => {
     const testo = form.elements['puntoIncontro'].value.trim();
     if (!testo) { if (!silenzioso) toast('Scrivi prima il luogo o l\'hotel nel Punto d\'incontro'); return false; }
@@ -630,7 +777,7 @@ function vPreventivo(id) {
         <div>${[esc(p.telefono), esc(p.email)].filter(Boolean).join(' · ')}</div>
       </div>
       <div class="right">
-        <h2>PREVENTIVO</h2>
+        <h2>${s.isPenale ? 'RIEPILOGO PENALE' : 'PREVENTIVO'}</h2>
         <div>N. <b>${esc(s.numPrev)}</b></div>
         <div>del ${fmtData(s.dataPrev)}</div>
       </div>
@@ -658,11 +805,22 @@ function vPreventivo(id) {
         ${c.extra ? `<tr><td>Ore aggiuntive (${s.oreExtra})</td><td>${eur(c.extra)}</td></tr>` : ''}
         ${c.lingua ? `<tr><td>Supplemento lingua ${esc(s.lingua)}</td><td>${eur(c.lingua)}</td></tr>` : ''}
         ${c.festivo ? `<tr><td>Maggiorazione festiva</td><td>${eur(c.festivo)}</td></tr>` : ''}
-        ${s.ingressiInclusi ? `<tr><td>Biglietti d'ingresso (${s.pax} pax)</td><td>${eur(c.ingressi)}</td></tr>` : ''}
-        ${haPrezzoManuale(s) && num(s.prezzoManuale) !== c.calcolato ? `<tr><td>Adeguamento prezzo concordato</td><td>${eur(c.totale - c.calcolato)}</td></tr>` : ''}
+        ${s.isPenale ? `<tr><td>Applicazione penale cancellazione (${c.pctPenale}%)</td><td>${eur(c.guida - c.guidaPiena)}</td></tr>` : ''}
+        ${c.whispers ? `<tr><td>Noleggio radioguide (whispers)</td><td>${eur(c.whispers)}</td></tr>` : ''}
+        ${s.ingressiInclusi && !s.isPenale ? `<tr><td>Biglietti d'ingresso (${s.pax} pax)</td><td>${eur(c.ingressi)}</td></tr>` : ''}
+        ${haPrezzoManuale(s) && num(s.prezzoManuale) !== c.calcolato ? `<tr><td>Adeguamento prezzo concordato</td><td>${eur(c.imponibile - c.calcolato)}</td></tr>` : ''}
+        ${c.iva ? `<tr><td>IVA (${p.ivaPct || 22}%)</td><td>${eur(c.iva)}</td></tr>` : ''}
+        ${c.bollo ? `<tr><td>Imposta di bollo virtuale</td><td>${eur(c.bollo)}</td></tr>` : ''}
         <tr class="big"><td>TOTALE</td><td>${eur(c.totale)}</td></tr>
+        ${c.ritenuta ? `<tr><td>Ritenuta d'acconto (${p.ritenutaPct || 20}%)</td><td>−${eur(c.ritenuta)}</td></tr><tr class="big"><td>NETTO A PAGARE</td><td>${eur(c.netto)}</td></tr>` : ''}
       </table>
-      <p class="small muted">Importi da intendersi secondo il regime fiscale della guida.</p>
+      <p class="small muted">${
+        c.regime === 'forfettario'
+          ? 'Operazione effettuata in franchigia da IVA / regime forfettario (art. 1, commi 54-89, L. 190/2014) – non soggetta a ritenuta d\'acconto.' + (c.imponibile > 77.47 ? ' Imposta di bollo da € 2,00 ove dovuta ai sensi del DPR 642/1972.' : '')
+          : c.regime === 'ritenuta'
+            ? 'Prestazione soggetta a ritenuta d\'acconto.' + (c.imponibile > 77.47 ? ' Imposta di bollo da € 2,00 ove dovuta.' : '')
+            : 'Importi con IVA ordinaria come da riepilogo.'
+      }</p>
     </section>
     <section class="small">
       <h4>Condizioni</h4>
@@ -945,6 +1103,17 @@ function vImpostazioni() {
       ${field('Email', inp('email', p.email, 'email'), 'grow')}
     </div>
     ${field('IBAN', inp('iban', p.iban))}
+    <h3>Regime fiscale e bollo</h3>
+    <div class="row wrap">
+      ${field('Regime fiscale', sel('regimeFiscale', p.regimeFiscale || 'forfettario', [
+        ['forfettario', 'Forfettario / Esente IVA (nessuna IVA né ritenuta)'],
+        ['ritenuta', 'Con ritenuta d\'acconto (es. 20%)'],
+        ['ordinario', 'Ordinario con IVA']
+      ]), 'grow')}
+      ${field('IVA % (se ordinario)', inp('ivaPct', p.ivaPct ?? 22, 'number', 'step="1"'))}
+      ${field('Ritenuta % (se applicata)', inp('ritenutaPct', p.ritenutaPct ?? 20, 'number', 'step="1"'))}
+    </div>
+    ${chk('bolloCliente', p.bolloCliente, '🧾 Addebita automaticamente la marca da bollo da 2,00 € per importi esenti IVA superiori a 77,47 €')}
     <h3>Tariffe standard</h3>
     <div class="row wrap">
       ${field('Mezza giornata €', inp('t_mezza', t.mezza, 'number', 'step="0.01"'))}
@@ -1022,6 +1191,8 @@ function vImpostazioni() {
     const o = formData(e.target);
     db.profilo = {
       ...p, nome: o.nome, tesserino: o.tesserino, piva: o.piva, cf: o.cf, telefono: o.telefono, email: o.email, iban: o.iban,
+      regimeFiscale: o.regimeFiscale || 'forfettario', bolloCliente: !!o.bolloCliente,
+      ivaPct: num(o.ivaPct) || 22, ritenutaPct: num(o.ritenutaPct) || 20,
       condizioni: o.condizioni, giorniPagamento: num(o.giorniPagamento) || 30, spostamento: o.spostamento === '' ? 10 : num(o.spostamento),
       tariffe: { mezza: num(o.t_mezza), intera: num(o.t_intera), oraExtra: num(o.t_oraExtra), lingua: num(o.t_lingua), festivoPct: num(o.t_festivoPct) }
     };

@@ -55,6 +55,8 @@ function ensureTour(s) {
   T.spese ??= [];
   T.log ??= [];
   T.raccolta ??= { luogo: '', ora: '', coords: '' };
+  T.whispersOut ??= 0;
+  T.whispersIn ??= 0;
   return T;
 }
 
@@ -151,9 +153,11 @@ function vTour(id) {
     const inCorso = r.inizio && !r.fine;
     const rit = r.inizio ? minDa(r.inizio) - p.inizio : null;
     const u = safeUrl(p.t.url);
+    const slot = s.slots?.[p.id] || null;
     return `<li class="tp ${inCorso ? 'now' : ''} ${r.fine ? 'done' : ''}">
       <div class="tp-h">
         <div><b>${p.t.coperto ? '🏛️' : '☀️'} ${p.i + 1}. ${esc(p.t.nome)}</b> ${u ? `<a href="${esc(u)}" target="_blank" rel="noopener" class="small" title="Sito ufficiale (${esc(dominioUrl(u))})">🌐</a>` : ''}
+          ${slot?.ora || slot?.codice ? `<div class="slot-badge">🎟️ ${slot.ora ? 'SLOT ' + esc(slot.ora) : 'Prenotazione'}${slot.codice ? ' · Cod: <b>' + esc(slot.codice) + '</b>' : ''}</div>` : ''}
           <div class="small muted">Previsto ${fmtMin(p.inizio)}–${fmtMin(p.fine)} (${p.t.durata}')</div>
           ${r.inizio ? `<div class="small">Effettivo ${hhmm(r.inizio)}${r.fine ? '–' + hhmm(r.fine) : ''} <span class="rit ${rit > 10 ? 'bad' : rit > 0 ? 'mid' : 'good'}">${segno(rit)}</span>${r.conta != null ? ` · contati ${r.conta}` : ''}</div>` : ''}
           ${inCorso ? `<div class="small"><b id="elapsed" data-inizio="${r.inizio}" data-durata="${p.t.durata}"></b></div>` : ''}
@@ -180,6 +184,7 @@ function vTour(id) {
     ${s.data !== oggiISO() ? `<div class="warn">📆 Questo servizio è previsto per ${fmtData(s.data)}, non oggi.</div>` : ''}
     <div id="tBanner">${bannerHTML(s)}</div>
     ${s.esigenze ? `<div class="warn">♿ ${esc(s.esigenze)}</div>` : ''}
+    ${typeof avvisiDataCritica === 'function' ? avvisiDataCritica(s.data, s.tappe).map(m => `<div class="warn">${m}</div>`).join('') : ''}
 
     <section class="panel">
       <h3>👥 Conta partecipanti</h3>
@@ -197,6 +202,36 @@ function vTour(id) {
         <div class="nomi">${nomi.map((n, k) => `<label class="chk nome ${T.check[n] ? 'on' : ''}"><input type="checkbox" data-nome="${k}" ${T.check[n] ? 'checked' : ''}> ${esc(n)}</label>`).join('')}</div>
         <button class="btn small" id="checkZero">Azzera spunte</button>
       </details>` : '<p class="small muted">Puoi inserire la lista dei nomi nella scheda del servizio.</p>'}
+    </section>
+
+    <section class="panel">
+      <details ${(s.whispers && s.whispers !== 'nessuno') || T.whispersOut > 0 ? 'open' : ''}>
+        <summary>🎧 Radioguide / Whispers ${T.whispersOut ? `· consegnati ${T.whispersOut}, rientrati ${T.whispersIn}` : ''}</summary>
+        ${s.whispersNote ? `<p class="small muted">${esc(s.whispersNote)}</p>` : ''}
+        <div class="whisp-grid">
+          <div class="whisp-box">
+            <span class="small muted">Consegnati ai turisti</span>
+            <div class="row center-row">
+              <button type="button" class="btn small" data-wout="-1">−</button>
+              <b class="whisp-num">${T.whispersOut}</b>
+              <button type="button" class="btn small" data-wout="1">+</button>
+              <button type="button" class="btn small" id="wOutTutti">= ${T.conta || pax || 0}</button>
+            </div>
+          </div>
+          <div class="whisp-box">
+            <span class="small muted">Riconsegnati a fine tour</span>
+            <div class="row center-row">
+              <button type="button" class="btn small" data-win="-1">−</button>
+              <b class="whisp-num">${T.whispersIn}</b>
+              <button type="button" class="btn small" data-win="1">+</button>
+              <button type="button" class="btn small" id="wInTutti">Tutti (${T.whispersOut})</button>
+            </div>
+          </div>
+        </div>
+        ${T.whispersOut > 0 ? (T.whispersIn >= T.whispersOut
+          ? `<div class="ok">✅ Tutti i ${T.whispersOut} ricevitori sono stati riconsegnati.</div>`
+          : `<div class="warn">⚠️ Mancano ancora <b>${T.whispersOut - T.whispersIn}</b> ricevitori da ritirare!</div>`) : ''}
+      </details>
     </section>
 
     <section class="panel">
@@ -241,7 +276,10 @@ function vTour(id) {
     </section>
 
     <section class="panel">
-      <h3>🚌 Autista ${s.autista ? '· ' + esc(s.autista) : ''}</h3>
+      <div class="row between">
+        <h3>🚌 Autista e logistica ${s.autista ? '· ' + esc(s.autista) : ''}</h3>
+        <button type="button" class="btn small primary" id="btnLogisticaTour">🚻 Bagni & 🚌 Stalli Bus</button>
+      </div>
       ${s.telAutista ? `<div class="grid-btn">
         <a class="btn" target="_blank" href="${waLink(s.telAutista, `Ciao, gruppo ${ag?.nome || ''} pronto tra 10 minuti${R.luogo ? ' a ' + R.luogo : ''}.`)}">✅ Pronti tra 10'</a>
         <a class="btn" target="_blank" href="${waLink(s.telAutista, `Ciao, siamo in ritardo di circa 15 minuti. Ti aggiorno a breve.`)}">⏱️ Ritardo 15'</a>
@@ -253,7 +291,8 @@ function vTour(id) {
     <section class="panel">
       <h3>💶 Spese anticipate ${totSpese ? '· ' + eur(totSpese) : ''}</h3>
       <form id="fSpesa" class="row wrap">
-        <input name="desc" placeholder="es. Biglietti Cappella Palatina" class="grow" required>
+        <input name="desc" id="inpSpesaDesc" placeholder="es. Biglietti Cappella Palatina" class="grow" required>
+        <button type="button" class="btn small" id="micSpesa" title="Detta spesa">🎤</button>
         <input name="importo" type="number" step="0.01" min="0" placeholder="€" style="max-width:110px" required>
         <button class="btn">Aggiungi</button>
       </form>
@@ -262,8 +301,9 @@ function vTour(id) {
 
     <section class="panel">
       <h3>📝 Diario e imprevisti</h3>
-      <form id="fLog" class="row">
-        <input name="testo" placeholder="es. Cattedrale chiusa per funzione, invertite le tappe" class="grow" required>
+      <form id="fLog" class="row wrap">
+        <input name="testo" id="inpLogTesto" placeholder="es. Cattedrale chiusa per funzione, invertite le tappe" class="grow" required>
+        <button type="button" class="btn small" id="micLog" title="Detta nota vocale">🎤</button>
         <button class="btn">Annota</button>
       </form>
       ${T.log.length ? `<ul class="log">${T.log.map((x, k) => `<li><b>${hhmm(x.t)}</b> ${esc(x.testo)} <a href="#" data-dellog="${k}">✕</a></li>`).join('')}</ul>` : ''}
@@ -297,6 +337,16 @@ function vTour(id) {
   $('#contaTutti') && ($('#contaTutti').onclick = () => act(() => { T.conta = pax; }));
   $$('[data-nome]').forEach(cb => cb.onchange = () => act(() => { const n = nomi[Number(cb.dataset.nome)]; T.check[n] = cb.checked; T.conta = nomi.filter(x => T.check[x]).length; }));
   $('#checkZero') && ($('#checkZero').onclick = () => act(() => { T.check = {}; T.conta = 0; }));
+
+  $$('[data-wout]').forEach(b => b.onclick = () => act(() => { T.whispersOut = Math.max(0, T.whispersOut + Number(b.dataset.wout)); }));
+  $$('[data-win]').forEach(b => b.onclick = () => act(() => { T.whispersIn = Math.max(0, T.whispersIn + Number(b.dataset.win)); }));
+  $('#wOutTutti').onclick = () => act(() => { T.whispersOut = T.conta || pax || 0; });
+  $('#wInTutti').onclick = () => act(() => { T.whispersIn = T.whispersOut; });
+  $('#btnLogisticaTour').onclick = () => apriModaleLogistica(zona, s.telAutista);
+  if (typeof collegaDettatura === 'function') {
+    collegaDettatura($('#micSpesa'), $('#inpSpesaDesc'));
+    collegaDettatura($('#micLog'), $('#inpLogTesto'));
+  }
 
   $$('[data-start]').forEach(b => b.onclick = () => act(() => {
     const i = Number(b.dataset.start);
@@ -378,7 +428,9 @@ function vTour(id) {
   $$('[data-dellog]').forEach(a => a.onclick = e => { e.preventDefault(); act(() => T.log.splice(Number(a.dataset.dellog), 1)); });
 
   $('#btnChiudi') && ($('#btnChiudi').onclick = () => {
-    if (!confirm('Chiudere il tour? Il servizio verrà segnato come "Svolta".')) return;
+    if (T.whispersOut > 0 && T.whispersIn < T.whispersOut) {
+      if (!confirm(`⚠️ Attenzione: mancano ancora ${T.whispersOut - T.whispersIn} radioguide (whispers) da ritirare!\n\nVuoi chiudere comunque il tour?`)) return;
+    } else if (!confirm('Chiudere il tour? Il servizio verrà segnato come "Svolta".')) return;
     act(() => {
       Object.values(T.tappe).forEach(r => { if (r.inizio && !r.fine) { r.fine = now(); r.conta = T.conta; } });
       T.chiusoIl = now();
@@ -437,6 +489,7 @@ function reportTesto(s) {
     `Data: ${fmtData(s.data)}`,
     `Lingua: ${s.lingua} · Partecipanti previsti: ${s.pax || '—'}${conte.length ? ' · contati: ' + Math.max(...conte) : ''}`,
     `Orario effettivo: ${T.avviatoIl ? hhmm(T.avviatoIl) : '—'} – ${T.chiusoIl ? hhmm(T.chiusoIl) : '—'} (previsto ${s.ora}–${oraFine(s)})`,
+    ...(T.whispersOut ? [`Radioguide (whispers): consegnate ${T.whispersOut}, riconsegnate ${T.whispersIn}${T.whispersIn < T.whispersOut ? ` (MANCANTI: ${T.whispersOut - T.whispersIn})` : ' (tutte rientrate)'}`] : []),
     '',
     'Tappe:',
     ...tappe,

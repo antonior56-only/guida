@@ -537,6 +537,7 @@ function apriAssistenteAI(servizioOrId, tappaIdDefault = '') {
 
         <form id="fAiAsk" class="row wrap">
           <input id="aiDomanda" placeholder="Oppure scrivi una domanda fatta da un turista o un tema specifico…" class="grow" required>
+          <button type="button" class="btn small" id="micAi" title="Detta domanda a voce">🎤</button>
           <button type="submit" class="btn primary" ${geminiAttivo() ? '' : 'disabled'}>Chiedi a Gemini</button>
         </form>
 
@@ -556,6 +557,7 @@ function apriAssistenteAI(servizioOrId, tappaIdDefault = '') {
       </div>`;
 
     $('#aiClose', dlg).onclick = () => dlg.close();
+    if (typeof collegaDettatura === 'function') collegaDettatura($('#micAi', dlg), $('#aiDomanda', dlg));
     $('#aiSaveKey', dlg)?.addEventListener('click', () => {
       const k = $('#aiQuickKey', dlg).value.trim();
       if (!k) return;

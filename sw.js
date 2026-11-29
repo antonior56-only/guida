@@ -1,5 +1,5 @@
 // Service worker: rende i file dell'app utilizzabili offline quando pubblicata su GitHub Pages / HTTPS.
-const CACHE = 'guidapa-v8';
+const CACHE = 'guidapa-v9';
 const FILES = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const FILES = [
   './percorso.js',
   './cloud_ai.js',
   './tour.js',
+  './extra.js',
   './qrcode.js',
   './data.js',
   './manifest.json',

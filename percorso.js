@@ -113,7 +113,7 @@ function fasceOrarieSito(st, dataISO, flagFestivo) {
       return { statoGiorno: 'chiuso_giorno', fasce: [], testo: `Chiuso di ${GIORNI[g]}` };
     }
   }
-  const isFest = Boolean(flagFestivo || (dataISO && new Date(dataISO + 'T00:00').getDay() === 0));
+  const isFest = Boolean(flagFestivo || isFestivoItaliano(dataISO));
   const rawFest = String(st.orariFestivi ?? '').trim();
   const rawFer = String(st.orariFeriali ?? '').trim();
   const raw = isFest && rawFest !== '' ? rawFest : rawFer;
@@ -155,12 +155,33 @@ function simulaScaletta(s, tappeIds) {
 
     const arrivo = clock + sp.min;
     const info = fasceOrarieSito(st, s.data, s.festivo);
+    const slot = s.slots?.[id] || null;
     let inizio = arrivo;
     let fine = inizio + dur;
     let esito = 'ok';
     let notaOrario = '';
 
-    if (!info.fasce.length) {
+    if (slot?.ora) {
+      const slotMin = minuti(slot.ora);
+      if (arrivo <= slotMin && (slotMin - arrivo) <= 45) {
+        totAttesa += slotMin - arrivo;
+        inizio = slotMin;
+        fine = inizio + dur;
+        esito = slotMin - arrivo > 15 ? 'attesa' : 'ok';
+        notaOrario = `🎟️ Slot prenotato ${slot.ora}${slot.codice ? ' · Cod: ' + slot.codice : ''}`;
+      } else if (arrivo > slotMin + 5) {
+        esito = 'fuori_orario';
+        violazioni++;
+        penalitaOrario += 120000 + (arrivo - slotMin) * 60;
+        notaOrario = `⏰ Arrivo ${fmtOrario(arrivo)} oltre lo slot prenotato delle ${slot.ora}!`;
+      } else {
+        totAttesa += slotMin - arrivo;
+        inizio = slotMin;
+        fine = inizio + dur;
+        esito = 'attesa';
+        notaOrario = `⏳ Slot alle ${slot.ora} (anticipo ${slotMin - arrivo}')`;
+      }
+    } else if (!info.fasce.length) {
       esito = 'chiuso';
       violazioni++;
       penalitaOrario += 100000;
@@ -195,7 +216,7 @@ function simulaScaletta(s, tappeIds) {
 
     clock = fine;
     if (st.lat != null && st.lng != null) prevCoord = st;
-    return { idx, id, st, spost: sp, arrivo, inizio, fine, esito, notaOrario, orariTesto: info.testo };
+    return { idx, id, st, spost: sp, arrivo, inizio, fine, esito, notaOrario, orariTesto: info.testo, slot };
   });
 
   const score = penalitaOrario + cambiZona * 90 + totSpost * 10 + totAttesa * 8;
@@ -280,4 +301,81 @@ function urlGoogleMapsPercorso(s) {
   const zoneUniche = new Set(tappe.map(t => t.zona));
   const mode = zoneUniche.size > 1 ? 'driving' : 'walking';
   return `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${destination}${waypoints ? '&waypoints=' + waypoints : ''}&travelmode=${mode}`;
+}
+
+// ---------- Calendario festività e Date Critiche Siciliane ----------
+function calcolaPasquaISO(anno) {
+  const a = anno % 19, b = Math.floor(anno / 100), c = anno % 100;
+  const d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mese = Math.floor((h + l - 7 * m + 114) / 31);
+  const giorno = ((h + l - 7 * m + 114) % 31) + 1;
+  return `${anno}-${String(mese).padStart(2, '0')}-${String(giorno).padStart(2, '0')}`;
+}
+
+const FESTIVI_FISSI = {
+  '01-01': 'Capodanno',
+  '01-06': 'Epifania',
+  '04-25': 'Festa della Liberazione',
+  '05-01': 'Festa dei Lavoratori',
+  '06-02': 'Festa della Repubblica',
+  '07-15': 'Santa Rosalia (Patrona di Palermo)',
+  '08-15': 'Ferragosto',
+  '11-01': 'Ognissanti',
+  '12-08': 'Immacolata Concezione',
+  '12-25': 'Natale',
+  '12-26': 'Santo Stefano'
+};
+
+function isFestivoItaliano(dataISO) {
+  if (!dataISO) return false;
+  const d = new Date(dataISO + 'T00:00');
+  if (d.getDay() === 0) return true;
+  const mmdd = dataISO.slice(5);
+  if (FESTIVI_FISSI[mmdd]) return true;
+  const y = d.getFullYear();
+  const pasqua = calcolaPasquaISO(y);
+  const pasquetta = addDays(pasqua, 1);
+  return dataISO === pasqua || dataISO === pasquetta;
+}
+
+function avvisiDataCritica(dataISO, tappeIds = []) {
+  if (!dataISO) return [];
+  const av = [];
+  const d = new Date(dataISO + 'T00:00');
+  const y = d.getFullYear(), m = d.getMonth() + 1, day = d.getDate(), dow = d.getDay();
+  const mmdd = dataISO.slice(5);
+  const zone = new Set(tappeIds.map(id => sito(id)?.zona).filter(Boolean));
+
+  // 1. Prima domenica del mese (musei regionali gratuiti)
+  if (dow === 0 && day <= 7) {
+    av.push('🎟️ <b>Prima domenica del mese</b>: ingresso gratuito nei siti della Regione Siciliana (Salinas, Abatellis, Mirto, Zisa, S. Giovanni degli Eremiti, Chiostro di Monreale) — prevedere possibili code e prenotazioni online sospese.');
+  }
+  // 2. Festino di Santa Rosalia (14-15 luglio) e 4 settembre
+  if (mmdd === '07-14' || mmdd === '07-15') {
+    av.push('🎉 <b>Festino di Santa Rosalia (14–15 luglio)</b>: Corso Vittorio Emanuele, Cattedrale, Quattro Canti e Foro Italico interessati da chiusure stradali, allestimenti, celebrazioni solenni e deviazioni bus.');
+  }
+  if (mmdd === '09-04') {
+    av.push('🙏 <b>4 settembre – Santa Rosalia</b>: celebrazioni liturgiche e pellegrinaggio a Monte Pellegrino; verificare viabilità bus.');
+  }
+  // 3. Festa del SS. Salvatore a Cefalù (2-6 agosto)
+  if (m === 8 && day >= 2 && day <= 6 && (!zone.size || zone.has('Cefalù'))) {
+    av.push('🎉 <b>2–6 agosto – Festa del SS. Salvatore a Cefalù</b>: centro storico, Duomo e molo molto affollati (<i>\'Ntinna a mari</i> il 6 agosto), verificare parcheggi bus e orari funzioni.');
+  }
+  // 4. Settimana Santa e Pasqua
+  const pasqua = calcolaPasquaISO(y);
+  if (dataISO >= addDays(pasqua, -3) && dataISO <= addDays(pasqua, 1)) {
+    av.push('✝️ <b>Settimana Santa / Pasqua</b>: processioni storiche (Venerdì Santo) e funzioni prolungate nelle chiese; verificare le fasce di visita turistica.');
+  }
+  // 5. Maratona di Palermo (terza domenica di novembre)
+  if (m === 11 && dow === 0 && day >= 15 && day <= 21 && (!zone.size || zone.has('Palermo'))) {
+    av.push('🏃 <b>Terza domenica di novembre (Maratona di Palermo)</b>: al mattino via Libertà, Politeama, Massimo, centro storico e Foro Italico chiusi al transito dei bus turistici!');
+  }
+  // 6. Altre festività nazionali infrasettimanali
+  if (dow !== 0 && FESTIVI_FISSI[mmdd] && mmdd !== '07-15') {
+    av.push(`🇮🇹 <b>${FESTIVI_FISSI[mmdd]}</b>: giornata festiva — verificare riduzioni d'orario dei musei.`);
+  }
+  return av;
 }

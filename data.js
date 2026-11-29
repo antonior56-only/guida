@@ -23,8 +23,61 @@ const LUOGHI_INCONTRO = [
   { nome: 'Cefalù – Stazione Ferroviaria', lat: 38.0335, lng: 14.0191, zona: 'Cefalù' }
 ];
 
+const PACCHETTI_TOUR = [
+  { id: 'pk_unesco', titolo: 'Palermo Arabo-Normanna UNESCO', durata: 'mezza', tappe: ['normanni', 'cattedrale', 'quattrocanti', 'martorana'] },
+  { id: 'pk_classica', titolo: 'Palermo Classica e Mercato del Capo', durata: 'mezza', tappe: ['massimo', 'capo', 'cattedrale', 'quattrocanti', 'martorana'] },
+  { id: 'pk_pamonreale', titolo: 'Palermo e Duomo di Monreale (FD)', durata: 'intera', tappe: ['monreale', 'chiostro', 'normanni', 'cattedrale', 'quattrocanti', 'martorana'] },
+  { id: 'pk_monreale', titolo: 'Monreale: Duomo, Chiostro e Museo', durata: 'mezza', tappe: ['monreale', 'chiostro', 'museomonreale'] },
+  { id: 'pk_barocca', titolo: 'Palermo Barocca e Oratori del Serpotta', durata: 'mezza', tappe: ['gesu', 'martorana', 'quattrocanti', 'santacita'] },
+  { id: 'pk_streetfood', titolo: 'Palermo tra Mercati Storici e Street Food', durata: 'mezza', tappe: ['capo', 'cattedrale', 'quattrocanti', 'ballaro'] },
+  { id: 'pk_cefalu', titolo: 'Cefalù Normanna e Borgo Marinaro', durata: 'mezza', tappe: ['duomocefalu', 'corsoruggero', 'osteriomagno', 'lavatoio', 'mandralisca', 'lungomare'] },
+  { id: 'pk_cefalumon', titolo: 'Monreale e Cefalù (FD)', durata: 'intera', tappe: ['monreale', 'chiostro', 'duomocefalu', 'corsoruggero', 'lavatoio', 'lungomare'] }
+];
+
+const LOGISTICA_ZONE = {
+  Palermo: {
+    bus: [
+      { nome: 'Piazza Indipendenza / Corso Calatafimi (salita/discesa Normanni)', lat: 38.1106, lng: 13.3514, note: 'Solo carico/scarico rapido (max 15\'). Verificare pass ZTL Bus AMAT.' },
+      { nome: 'Via Matteo Bonello / retro Cattedrale', lat: 38.1149, lng: 13.3551, note: 'Stallo carico/scarico vicino Cattedrale (attenzione sensi unici/eventi).' },
+      { nome: 'Foro Italico / Piazza Kalsa (sosta e carico/scarico)', lat: 38.1165, lng: 13.3712, note: 'Comodo per Kalsa, Abatellis, Mirto, Piazza Marina.' },
+      { nome: 'Piazza Verdi / Via Volturno (zona Teatro Massimo)', lat: 38.1206, lng: 13.3558, note: 'Salita/discesa rapida per Teatro Massimo e Capo.' },
+      { nome: 'Porto – Stazione Marittima (Via Francesco Crispi)', lat: 38.1287, lng: 13.3647, note: 'Punto di incontro gruppi crociere.' },
+      { nome: 'Parcheggio Basile (sosta lunga bus)', lat: 38.1032, lng: 13.3498, note: 'Parcheggio scambiatore per sosta lunga pullman.' }
+    ],
+    bagni: [
+      { nome: 'Palazzo dei Normanni (area biglietteria / cortile)', lat: 38.1111, lng: 13.3535, note: 'Per possessori biglietto, capienti e accessibili.' },
+      { nome: 'Cattedrale – servizi igienici lato Via Matteo Bonello', lat: 38.1147, lng: 13.3556, note: 'A pagamento (spiccioli consigliati), utili prima/dopo visita.' },
+      { nome: 'Piazza Bellini / discesa Maccheronai – Rinascente (Via Roma)', lat: 38.1168, lng: 13.3625, note: 'Ultimo piano Rinascente (bar terrazza) o bar convenzionati per piccoli gruppi.' },
+      { nome: 'Teatro Massimo (foyer / caffetteria interna)', lat: 38.1203, lng: 13.3572, note: 'Accessibili durante la visita guidata interna.' },
+      { nome: 'Museo Salinas / Palazzo Abatellis / GAM', lat: 38.1210, lng: 13.3606, note: 'Ottimi servizi interni inclusi con ingresso museale.' }
+    ]
+  },
+  Monreale: {
+    bus: [
+      { nome: 'Parcheggio Bus Torres / Piazzale Candido', lat: 38.0798, lng: 13.2905, note: 'Parcheggio obbligatorio bus turistici con risalita scale/navetta verso il Duomo.' },
+      { nome: 'Check-point ZTL Bus Monreale (Via Regione Siciliana / Rocca)', lat: 38.0972, lng: 13.3210, note: 'Ricordare all\'autista il pass/ticket ingresso bus Comune di Monreale.' }
+    ],
+    bagni: [
+      { nome: 'Bagni pubblici Piazzale Candido / arrivo scale', lat: 38.0804, lng: 13.2912, note: 'Comodi appena scesi dal bus prima di salire in piazza.' },
+      { nome: 'Chiostro dei Benedettini (interni biglietteria)', lat: 38.0814, lng: 13.2918, note: 'Per chi visita il Chiostro.' },
+      { nome: 'Piazza Guglielmo II / Via Torres (bar accoglienti per gruppi)', lat: 38.0817, lng: 13.2925, note: 'Utili per pausa caffè + toilette.' }
+    ]
+  },
+  'Cefalù': {
+    bus: [
+      { nome: 'Lungomare Giuseppe Giardina (stallo scarico/parcheggio bus)', lat: 38.0348, lng: 14.0145, note: 'Punto standard discesa gruppi; 8-10 min a piedi pianeggianti dal centro storico.' },
+      { nome: 'Zona Stazione FS / Via Moro (parcheggi alternativi)', lat: 38.0335, lng: 14.0191, note: 'Verifica stagionale ordinanze ZTL Bus Comune di Cefalù.' }
+    ],
+    bagni: [
+      { nome: 'Lungomare Giardina (servizi / lidi e bar sul punto discesa bus)', lat: 38.0352, lng: 14.0155, note: 'Consigliatissimo appena scesi dal pullman prima di entrare in centro.' },
+      { nome: 'Bagni pubblici Piazza Colombo / Molo (Porta Pescara)', lat: 38.0399, lng: 14.0199, note: 'Vicino lungomare antico e Lavatoio.' },
+      { nome: 'Museo Mandralisca / Corte delle Stelle (Corso Ruggero)', lat: 38.0392, lng: 14.0217, note: 'Servizi interni per i visitatori.' }
+    ]
+  }
+};
+
 const DEFAULT_DB = {
-  versione: 4,
+  versione: 5,
   seq: 1, // contatore numerazione preventivi
   updatedAt: '',
   profilo: {
@@ -35,17 +88,22 @@ const DEFAULT_DB = {
     telefono: '',
     email: '',
     iban: '',
+    regimeFiscale: 'forfettario', // 'forfettario' | 'ritenuta' | 'ordinario'
+    bolloCliente: false, // addebita 2,00 € di bollo virtuale sopra 77,47 €
+    ivaPct: 22,
+    ritenutaPct: 20,
     tariffe: { mezza: 180, intera: 300, oraExtra: 45, lingua: 30, festivoPct: 20 },
     giorniPagamento: 30,
     spostamento: 10, // minuti medi minimi di spostamento a piedi tra tappe
     condizioni:
       "Il prezzo si riferisce al solo servizio di guida, salvo diversa indicazione. " +
       "Ingressi, auricolari e trasporti esclusi se non specificato. " +
-      "Cancellazione gratuita fino a 48 ore prima del servizio; successivamente verrà addebitato il 50%. " +
+      "Cancellazione gratuita fino a 48 ore prima del servizio; successivamente verrà addebitato il 50% (100% in caso di no-show). " +
       "Pagamento tramite bonifico bancario entro i termini concordati."
   },
   agenzie: [],
   servizi: [],
+  pacchetti: [],
   // chiuso: giorni della settimana di chiusura abituale (0 = domenica ... 6 = sabato)
   // orariFeriali / orariFestivi: es. "08:30-16:30" o "09:00-13:00, 15:30-18:30" (vuoto = sempre accessibile; "chiuso" = non visitabile)
   siti: [

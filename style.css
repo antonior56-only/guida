@@ -217,6 +217,22 @@ table.kv td:first-child { color: var(--muted); }
 .sc-act .btn.small { padding: 3px 8px; }
 .ord-pill { display: none; background: var(--terra); color: #fff; font-size: .72rem; font-weight: 700; padding: 1px 6px; border-radius: 999px; }
 
+/* Slot biglietterie, Whispers, Microfono e Statistiche */
+.slot-inline { display: flex; gap: 6px; align-items: center; margin-top: 4px; flex-wrap: wrap; }
+.slot-inline input[type=time] { width: auto; padding: 2px 6px; font-size: .82rem; }
+.slot-inline input[type=text] { width: 175px; padding: 2px 8px; font-size: .82rem; }
+.slot-badge { display: inline-block; background: #fff3cd; color: #7a4f00; border: 1px solid #eed27c; border-radius: 6px; padding: 2px 8px; font-size: .84rem; margin: 3px 0; }
+.whisp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 8px 0; }
+.whisp-box { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; text-align: center; background: #faf8f5; }
+.whisp-num { font-size: 1.5rem; min-width: 38px; display: inline-block; font-variant-numeric: tabular-nums; }
+.mic-on { background: #fde4dc !important; border-color: var(--terra) !important; color: var(--terra-d) !important; font-weight: 700; }
+.bars { display: flex; flex-direction: column; gap: 6px; }
+.bar-row { display: grid; grid-template-columns: 38px 1fr 145px; gap: 8px; align-items: center; font-size: .88rem; }
+.bar-lbl { font-weight: 600; color: var(--muted); }
+.bar-track { height: 14px; background: #f2ebe1; border-radius: 999px; overflow: hidden; }
+.bar-fill { height: 100%; background: linear-gradient(90deg, var(--terra), var(--oro)); border-radius: 999px; }
+.bar-val { text-align: right; white-space: nowrap; }
+
 @media print {
   .no-print, .topbar, .tabs { display: none !important; }
   body { background: #fff; }

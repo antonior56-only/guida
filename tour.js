@@ -201,10 +201,13 @@ function vTour(id) {
 
         <section class="panel mord-4">
           <div class="row between">
-            <h3>🗺️ Percorso${s.tappePrePioggia ? ' <span class="badge b-nuova">🌧️ variante al coperto</span>' : ''}</h3>
+            <div class="row wrap" style="gap:8px;align-items:center">
+              <button type="button" class="btn primary small" id="btnPercorsoGmaps" title="Apri l'intero itinerario con tutte le tappe su Google Maps">🗺️ Percorso (Google Maps ↗)</button>
+              ${s.tappePrePioggia ? '<span class="badge b-nuova">🌧️ variante al coperto</span>' : ''}
+            </div>
             <button class="btn small rain-btn" id="btnTourPioggia">🌧️ Cattivo tempo: al coperto</button>
           </div>
-          ${P.length ? `<ol class="tps">${P.map(rigaTappa).join('')}</ol>` : '<p class="muted">Nessuna tappa: aggiungile nella scheda del servizio.</p>'}
+          ${P.length ? `<ol class="tps" style="margin-top:10px">${P.map(rigaTappa).join('')}</ol>` : '<p class="muted">Nessuna tappa: aggiungile nella scheda del servizio.</p>'}
         </section>
 
         <section class="panel mord-5">
@@ -421,6 +424,11 @@ function vTour(id) {
     s.tappe.forEach((nid, k) => { if (perId[nid]) nuovoMappa[k] = perId[nid]; });
     T.tappe = nuovoMappa;
   }));
+  $('#btnPercorsoGmaps').onclick = () => {
+    const u = typeof urlGoogleMapsPercorso === 'function' ? urlGoogleMapsPercorso(s) : '';
+    if (!u) { toast('Aggiungi almeno una tappa nella scheda del servizio'); return; }
+    window.open(u, '_blank', 'noopener');
+  };
   $('#btnTourAi').onclick = () => apriAssistenteAI(s.id, cur?.id || '');
   $('#btnTourPioggia').onclick = () => apriPianoPioggia(s, {
     inTour: true,

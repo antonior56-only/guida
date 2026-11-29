@@ -47,20 +47,97 @@ function creaIconaDiv(html, cls = 'mk-pin', size = [30, 30]) {
   return L.divIcon({ html, className: cls, iconSize: size, iconAnchor: [size[0] / 2, size[1] / 2] });
 }
 
+const ROUTE_CACHE_KEY = 'guidapa_routes_v1';
+
+function leggiCachePercorsi() {
+  try { return JSON.parse(localStorage.getItem(ROUTE_CACHE_KEY) || '{}'); } catch { return {}; }
+}
+
+function salvaCachePercorso(key, val) {
+  try {
+    const c = leggiCachePercorsi();
+    c[key] = val;
+    const keys = Object.keys(c);
+    if (keys.length > 25) delete c[keys[0]];
+    localStorage.setItem(ROUTE_CACHE_KEY, JSON.stringify(c));
+  } catch {}
+}
+
+async function fetchOsrmTratto(mode, pts) {
+  const key = `${mode}:${pts.map(p => `${p[0].toFixed(4)},${p[1].toFixed(4)}`).join(';')}`;
+  const cached = leggiCachePercorsi()[key];
+  if (cached?.coords?.length >= 2) return cached;
+
+  const coordStr = pts.map(p => `${p[1].toFixed(5)},${p[0].toFixed(5)}`).join(';');
+  const endpoints = mode === 'foot'
+    ? [`https://routing.openstreetmap.de/routed-foot/route/v1/foot/${coordStr}?overview=full&geometries=geojson`]
+    : [
+        `https://routing.openstreetmap.de/routed-car/route/v1/driving/${coordStr}?overview=full&geometries=geojson`,
+        `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`
+      ];
+
+  for (const url of endpoints) {
+    try {
+      const r = await fetch(url);
+      if (!r || !r.ok) continue;
+      const j = await r.json();
+      const rt = j?.routes?.[0];
+      const raw = rt?.geometry?.coordinates;
+      if (Array.isArray(raw) && raw.length >= 2) {
+        const out = {
+          mode,
+          distM: Math.round(rt.distance || 0),
+          durMin: Math.max(1, Math.round((rt.duration || 0) / 60)),
+          coords: raw.map(c => [Number(c[1].toFixed(5)), Number(c[0].toFixed(5))])
+        };
+        salvaCachePercorso(key, out);
+        return out;
+      }
+    } catch { /* offline o ambiente di test senza rete: mantiene linea di fallback */ }
+  }
+  return null;
+}
+
+async function calcolaTracciatoStradale(coordsPercorso) {
+  const punti = coordsPercorso.filter((pt, i, a) =>
+    i === 0 || distMetri(a[i - 1][0], a[i - 1][1], pt[0], pt[1]) >= 15
+  );
+  if (punti.length < 2) return [];
+
+  // Raggruppa tratte consecutive per modalità: a piedi (<= 2,5 km) o in bus/auto (> 2,5 km, es. Palermo-Monreale)
+  const gruppi = [];
+  for (let i = 0; i < punti.length - 1; i++) {
+    const d = distMetri(punti[i][0], punti[i][1], punti[i + 1][0], punti[i + 1][1]) || 0;
+    const mode = d > 2500 ? 'car' : 'foot';
+    const last = gruppi[gruppi.length - 1];
+    if (last && last.mode === mode) last.pts.push(punti[i + 1]);
+    else gruppi.push({ mode, pts: [punti[i], punti[i + 1]] });
+  }
+
+  const risultati = await Promise.all(gruppi.map(async g => {
+    const seg = await fetchOsrmTratto(g.mode, g.pts);
+    return seg || { mode: g.mode, distM: 0, durMin: 0, coords: g.pts, fallback: true };
+  }));
+  return risultati;
+}
+
 function montaMappaTour(containerId, s, { mostraControlliLayer = true } = {}) {
   const wrap = document.getElementById(containerId);
   if (!wrap || typeof L === 'undefined') return null;
 
   let showPoi = true, showBagni = false, showBus = false;
+  const gmapsFull = typeof urlGoogleMapsPercorso === 'function' ? urlGoogleMapsPercorso(s) : '';
   wrap.innerHTML = `
     ${mostraControlliLayer ? `<div class="map-bar small">
       <label class="chk inline"><input type="checkbox" id="mpPoi" checked> ⭐ Miei POI</label>
       <label class="chk inline"><input type="checkbox" id="mpBagni"> 🚻 Bagni</label>
       <label class="chk inline"><input type="checkbox" id="mpBus"> 🚌 Stalli Bus</label>
       <label class="chk inline"><input type="checkbox" id="mpSat"> 🛰️ Satellite</label>
+      <span id="mpRouteInfo" class="muted"></span>
       <span class="grow"></span>
       <button type="button" class="btn small" id="mpCenter" title="Centra sulla mia posizione GPS">🎯 Centra GPS</button>
       <button type="button" class="btn small" id="mpFit" title="Inquadra tutto il percorso">🗺️ Tutto</button>
+      ${gmapsFull ? `<a class="btn small" href="${esc(gmapsFull)}" target="_blank" rel="noopener" title="Apri l'intero itinerario su Google Maps">↗ Google Maps</a>` : ''}
     </div>` : ''}
     <div id="${containerId}_canvas" class="map-canvas"></div>`;
 
@@ -99,10 +176,11 @@ function montaMappaTour(containerId, s, { mostraControlliLayer = true } = {}) {
 
   map.on('dragstart', () => { mapAutoFollow = false; });
 
+  const grpRoute = L.layerGroup().addTo(map);
   const grpTour = L.layerGroup().addTo(map);
   const grpExtra = L.layerGroup().addTo(map);
   const grpGps = L.layerGroup().addTo(map);
-  leafletLayers = { grpTour, grpExtra, grpGps };
+  leafletLayers = { grpRoute, grpTour, grpExtra, grpGps };
 
   const coordsPercorso = [];
   const start = risolviPuntoIncontro(s);
@@ -143,12 +221,44 @@ function montaMappaTour(containerId, s, { mostraControlliLayer = true } = {}) {
     }
   }
 
+  let boundsPercorso = coordsPercorso;
   if (coordsPercorso.length >= 2) {
-    L.polyline(coordsPercorso, { color: '#b5432a', weight: 4, opacity: 0.8, dashArray: '8, 6' }).addTo(grpTour);
+    // Mostra subito il collegamento provvisorio, poi lo sostituisce col tracciato reale lungo strade e vicoli
+    L.polyline(coordsPercorso, { color: '#b5432a', weight: 3, opacity: 0.45, dashArray: '6, 6' }).addTo(grpRoute);
+    calcolaTracciatoStradale(coordsPercorso).then(segmenti => {
+      if (leafletMap !== map || !segmenti.length) return;
+      grpRoute.clearLayers();
+      const tuttiPunti = [];
+      let totDistM = 0, totMin = 0, haStradale = false;
+      segmenti.forEach(seg => {
+        tuttiPunti.push(...seg.coords);
+        if (!seg.fallback) { haStradale = true; totDistM += seg.distM; totMin += seg.durMin; }
+        const col = seg.mode === 'car' ? '#1f6f8b' : '#b5432a';
+        if (seg.fallback) {
+          L.polyline(seg.coords, { color: col, weight: 4, opacity: 0.75, dashArray: '8, 6' }).addTo(grpRoute);
+        } else {
+          L.polyline(seg.coords, { color: '#ffffff', weight: 8, opacity: 0.85, lineJoin: 'round', lineCap: 'round' }).addTo(grpRoute);
+          const line = L.polyline(seg.coords, {
+            color: col, weight: 5, opacity: 0.92, lineJoin: 'round', lineCap: 'round',
+            dashArray: seg.mode === 'car' ? '10, 6' : null
+          }).addTo(grpRoute);
+          if (seg.distM) {
+            const km = (seg.distM / 1000).toFixed(1).replace('.', ',');
+            line.bindPopup(`${seg.mode === 'car' ? '🚌 Tratto stradale' : '🚶 Percorso pedonale'}: <b>${km} km</b> (~${seg.durMin} min)`);
+          }
+        }
+      });
+      if (tuttiPunti.length >= 2) boundsPercorso = tuttiPunti;
+      const infoEl = document.getElementById('mpRouteInfo');
+      if (infoEl && haStradale && totDistM > 0) {
+        const kmTot = (totDistM / 1000).toFixed(1).replace('.', ',');
+        infoEl.textContent = `· 🚶 ${kmTot} km`;
+      }
+    });
   }
 
   const fitPercorso = () => {
-    if (coordsPercorso.length >= 2) map.fitBounds(coordsPercorso, { padding: [28, 28] });
+    if (boundsPercorso.length >= 2) map.fitBounds(boundsPercorso, { padding: [28, 28] });
     else if (coordsPercorso.length === 1) map.setView(coordsPercorso[0], 16);
     else map.setView([38.1157, 13.3614], 14);
   };

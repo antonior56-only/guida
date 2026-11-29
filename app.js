@@ -518,7 +518,10 @@ function vServizio(id) {
 
     $('#percorso').innerHTML = tappe.length
       ? `<div class="row between small" style="margin-bottom:6px">
-          <b>Scaletta dall'incontro (${esc(cur.ora || '09:00')} → ~${fmtOrario(sim.fineTotale)})</b>
+          <div class="row wrap" style="gap:8px;align-items:center">
+            <button type="button" class="btn primary small" id="btnScalettaMaps" title="Apri l'intero itinerario su Google Maps">🗺️ Percorso (Google Maps ↗)</button>
+            <b>Scaletta (${esc(cur.ora || '09:00')} → ~${fmtOrario(sim.fineTotale)})</b>
+          </div>
           <span class="muted">visite ${minTappe}' · spostamenti ~${sim.totSpost}'${s.tappePrePioggia ? ' · 🌧️ variante pioggia' : ''}</span>
         </div>
         <div class="scaletta">${sim.steps.map((x, i) => {
@@ -553,6 +556,11 @@ function vServizio(id) {
       el.style.display = idx >= 0 ? 'inline-block' : 'none';
     });
 
+    $('#btnScalettaMaps', $('#percorso'))?.addEventListener('click', () => {
+      const u = urlGoogleMapsPercorso(cur);
+      if (!u) { toast('Seleziona almeno una tappa per aprire la mappa'); return; }
+      window.open(u, '_blank', 'noopener');
+    });
     $$('[data-move]', $('#percorso')).forEach(b => b.onclick = () => {
       const [idx, dir] = b.dataset.move.split(':').map(Number);
       const j = idx + dir;
@@ -1237,7 +1245,7 @@ function vImpostazioni() {
       <button class="btn" type="button" id="btnForceUpdate">🔄 Aggiorna versione app</button>
       <button class="btn danger" id="btnReset">Cancella tutti i dati</button>
     </div>
-    <p class="muted small">Versione app: <b>v14</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
+    <p class="muted small">Versione app: <b>v15</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
   </section>`;
 
   $('#fProf').addEventListener('submit', e => {

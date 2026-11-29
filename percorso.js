@@ -292,8 +292,22 @@ function urlGoogleMapsPercorso(s) {
   const tappe = (s.tappe || []).map(sito).filter(Boolean);
   if (!tappe.length) return '';
   const start = risolviPuntoIncontro(s);
-  const ptStr = p => (p.lat != null && p.lng != null ? `${p.lat},${p.lng}` : encodeURIComponent(`${p.nome}, ${p.zona || 'Sicilia'}`));
-  const punti = [...(start ? [ptStr(start)] : (s.puntoIncontro ? [encodeURIComponent(s.puntoIncontro)] : [])), ...tappe.map(ptStr)];
+  const ptObj = p => (p.lat != null && p.lng != null
+    ? { str: `${p.lat},${p.lng}`, lat: p.lat, lng: p.lng }
+    : { str: encodeURIComponent(`${p.nome}, ${p.zona || 'Sicilia'}`) });
+  const grezzi = [
+    ...(start ? [ptObj(start)] : (s.puntoIncontro ? [{ str: encodeURIComponent(s.puntoIncontro) }] : [])),
+    ...tappe.map(ptObj)
+  ];
+  // Evita tappe consecutive identiche (es. punto d'incontro "Piazza Duomo" coincidente col 1° monumento "Duomo")
+  const punti = grezzi.filter((p, i, a) => {
+    if (i === 0) return true;
+    const prev = a[i - 1];
+    if (p.str === prev.str) return false;
+    if (p.lat != null && prev.lat != null && (distanzaKm(prev, p) ?? 1) < 0.02) return false;
+    return true;
+  }).map(p => p.str);
+
   if (punti.length === 1) return `https://www.google.com/maps/search/?api=1&query=${punti[0]}`;
   const origin = punti[0];
   const destination = punti[punti.length - 1];

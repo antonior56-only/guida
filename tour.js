@@ -154,9 +154,10 @@ function vTour(id) {
     const rit = r.inizio ? minDa(r.inizio) - p.inizio : null;
     const u = safeUrl(p.t.url);
     const slot = s.slots?.[p.id] || null;
+    const nTav = typeof tavoleDelSito === 'function' ? tavoleDelSito(p.id).length : 0;
     return `<li class="tp ${inCorso ? 'now' : ''} ${r.fine ? 'done' : ''}">
       <div class="tp-h">
-        <div><b>${p.t.coperto ? '🏛️' : '☀️'} ${p.i + 1}. ${esc(p.t.nome)}</b> ${u ? `<a href="${esc(u)}" target="_blank" rel="noopener" class="small" title="Sito ufficiale (${esc(dominioUrl(u))})">🌐</a>` : ''}
+        <div><b>${p.t.coperto ? '🏛️' : '☀️'} ${p.i + 1}. ${esc(p.t.nome)}</b> <span class="small muted" data-dist-idx="${p.i}"></span> ${u ? `<a href="${esc(u)}" target="_blank" rel="noopener" class="small" title="Sito ufficiale (${esc(dominioUrl(u))})">🌐</a>` : ''}
           ${slot?.ora || slot?.codice ? `<div class="slot-badge">🎟️ ${slot.ora ? 'SLOT ' + esc(slot.ora) : 'Prenotazione'}${slot.codice ? ' · Cod: <b>' + esc(slot.codice) + '</b>' : ''}</div>` : ''}
           <div class="small muted">Previsto ${fmtMin(p.inizio)}–${fmtMin(p.fine)} (${p.t.durata}')</div>
           ${r.inizio ? `<div class="small">Effettivo ${hhmm(r.inizio)}${r.fine ? '–' + hhmm(r.fine) : ''} <span class="rit ${rit > 10 ? 'bad' : rit > 0 ? 'mid' : 'good'}">${segno(rit)}</span>${r.conta != null ? ` · contati ${r.conta}` : ''}</div>` : ''}
@@ -164,6 +165,7 @@ function vTour(id) {
         </div>
         <div class="tp-b">
           ${!r.inizio ? `<button class="btn small" data-tmove="${p.i}:-1" ${p.i === 0 || T.tappe[p.i - 1]?.inizio ? 'disabled' : ''} title="Sposta su">↑</button><button class="btn small" data-tmove="${p.i}:1" ${p.i === P.length - 1 ? 'disabled' : ''} title="Sposta giù">↓</button>` : ''}
+          <button class="btn small" data-gal="${esc(p.id)}" title="Cartelletta tavole e immagini didattiche">🖼️${nTav ? nTav : ''}</button>
           <button class="btn small" data-ai="${esc(p.id)}" title="Approfondisci questa tappa con Gemini AI">✨</button>
           ${!r.inizio ? `<button class="btn ${cur?.i === p.i ? 'primary' : ''}" data-start="${p.i}">▶ Inizia</button>` : ''}
           ${inCorso ? `<button class="btn primary" data-end="${p.i}">■ Fine</button>` : ''}
@@ -175,7 +177,7 @@ function vTour(id) {
   };
 
   app.innerHTML = `
-  <div class="tour">
+  <div class="tour tour-live">
     <div class="tour-top">
       <a class="btn small" href="#/servizio/${s.id}">← Scheda</a>
       <div class="grow center"><b>${esc(s.titolo || percorsoTesto(s) || 'Tour')}</b><div class="small muted">${esc(ag?.nome || '')} · ${esc(s.lingua)} · ${fmtData(s.data)}</div></div>
@@ -183,143 +185,165 @@ function vTour(id) {
     </div>
     ${s.data !== oggiISO() ? `<div class="warn">📆 Questo servizio è previsto per ${fmtData(s.data)}, non oggi.</div>` : ''}
     <div id="tBanner">${bannerHTML(s)}</div>
+    <div id="geofenceBanner"></div>
     ${s.esigenze ? `<div class="warn">♿ ${esc(s.esigenze)}</div>` : ''}
     ${typeof avvisiDataCritica === 'function' ? avvisiDataCritica(s.data, s.tappe).map(m => `<div class="warn">${m}</div>`).join('') : ''}
 
-    <section class="panel">
-      <h3>👥 Conta partecipanti</h3>
-      <div class="counter ${T.conta === pax && pax ? 'full' : ''}">
-        <button class="cbtn" data-conta="-1">−</button>
-        <div class="cval"><b>${T.conta}</b><span>/ ${pax || '?'}</span></div>
-        <button class="cbtn plus" data-conta="1">+</button>
-      </div>
-      <div class="row center-row">
-        <button class="btn small" id="contaZero">Azzera</button>
-        ${pax ? `<button class="btn small" id="contaTutti">Tutti presenti (${pax})</button>` : ''}
-      </div>
-      ${nomi.length ? `<details ${presenti && presenti < nomi.length ? 'open' : ''}>
-        <summary>Lista nomi · presenti ${presenti}/${nomi.length}</summary>
-        <div class="nomi">${nomi.map((n, k) => `<label class="chk nome ${T.check[n] ? 'on' : ''}"><input type="checkbox" data-nome="${k}" ${T.check[n] ? 'checked' : ''}> ${esc(n)}</label>`).join('')}</div>
-        <button class="btn small" id="checkZero">Azzera spunte</button>
-      </details>` : '<p class="small muted">Puoi inserire la lista dei nomi nella scheda del servizio.</p>'}
-    </section>
+    <div class="tour-grid">
+      <div class="tour-main">
+        <section class="panel mord-3">
+          <div class="row between" style="align-items:center">
+            <h3 style="margin:0;cursor:pointer" id="hdrMappaTour">${T.mappaAperta ? '▼' : '▶'} 🗺️ Mappa live del tour</h3>
+            <button type="button" class="btn small ${typeof gpsWatchId !== 'undefined' && gpsWatchId != null ? 'primary' : ''}" id="btnGeofence" title="Avvisa automaticamente quando arrivi a una tappa o ti allontani">📡 ${typeof gpsWatchId !== 'undefined' && gpsWatchId != null ? 'GPS attivo' : 'GPS tappe'}</button>
+          </div>
+          <div id="tourMapBox" style="${T.mappaAperta ? 'margin-top:10px' : 'display:none'}"></div>
+        </section>
 
-    <section class="panel">
-      <details ${(s.whispers && s.whispers !== 'nessuno') || T.whispersOut > 0 ? 'open' : ''}>
-        <summary>🎧 Radioguide / Whispers ${T.whispersOut ? `· consegnati ${T.whispersOut}, rientrati ${T.whispersIn}` : ''}</summary>
-        ${s.whispersNote ? `<p class="small muted">${esc(s.whispersNote)}</p>` : ''}
-        <div class="whisp-grid">
-          <div class="whisp-box">
-            <span class="small muted">Consegnati ai turisti</span>
-            <div class="row center-row">
-              <button type="button" class="btn small" data-wout="-1">−</button>
-              <b class="whisp-num">${T.whispersOut}</b>
-              <button type="button" class="btn small" data-wout="1">+</button>
-              <button type="button" class="btn small" id="wOutTutti">= ${T.conta || pax || 0}</button>
+        <section class="panel mord-4">
+          <div class="row between">
+            <h3>🗺️ Percorso${s.tappePrePioggia ? ' <span class="badge b-nuova">🌧️ variante al coperto</span>' : ''}</h3>
+            <button class="btn small rain-btn" id="btnTourPioggia">🌧️ Cattivo tempo: al coperto</button>
+          </div>
+          ${P.length ? `<ol class="tps">${P.map(rigaTappa).join('')}</ol>` : '<p class="muted">Nessuna tappa: aggiungile nella scheda del servizio.</p>'}
+        </section>
+
+        <section class="panel mord-5">
+          <div class="row between">
+            <h3>✨ Approfondimenti e curiosità per il gruppo</h3>
+            <div class="row wrap">
+              <button type="button" class="btn small" id="btnTourTts" title="Ascolta in cuffia le note delle tappe e gli appunti salvati">🔊 Ascolta in cuffia</button>
+              <button class="btn primary small" id="btnTourAi">✨ Chiedi a Gemini</button>
             </div>
           </div>
-          <div class="whisp-box">
-            <span class="small muted">Riconsegnati a fine tour</span>
-            <div class="row center-row">
-              <button type="button" class="btn small" data-win="-1">−</button>
-              <b class="whisp-num">${T.whispersIn}</b>
-              <button type="button" class="btn small" data-win="1">+</button>
-              <button type="button" class="btn small" id="wInTutti">Tutti (${T.whispersOut})</button>
-            </div>
+          <p class="small muted">Aneddoti storici, collegamenti col paese del gruppo, gastronomia locale o risposte rapide alle domande dei turisti.</p>
+          ${s.appuntiAI?.length ? `<details open>
+            <summary>📌 Appunti salvati (${s.appuntiAI.length} – consultabili anche offline)</summary>
+            <div class="ai-saved">${s.appuntiAI.map((a, idxAi) => `<div class="ai-card">
+              <div class="row between"><b>${esc(a.titolo)}</b><button type="button" class="btn small" data-ttsai="${idxAi}" title="Ascolta questo appunto">🔊</button></div>
+              <div class="small">${formattaMarkdown(a.testo)}</div>
+            </div>`).join('')}</div>
+          </details>` : ''}
+        </section>
+      </div>
+
+      <div class="tour-side">
+        <section class="panel mord-1">
+          <h3>👥 Conta partecipanti</h3>
+          <div class="counter ${T.conta === pax && pax ? 'full' : ''}">
+            <button class="cbtn" data-conta="-1">−</button>
+            <div class="cval"><b>${T.conta}</b><span>/ ${pax || '?'}</span></div>
+            <button class="cbtn plus" data-conta="1">+</button>
           </div>
-        </div>
-        ${T.whispersOut > 0 ? (T.whispersIn >= T.whispersOut
-          ? `<div class="ok">✅ Tutti i ${T.whispersOut} ricevitori sono stati riconsegnati.</div>`
-          : `<div class="warn">⚠️ Mancano ancora <b>${T.whispersOut - T.whispersIn}</b> ricevitori da ritirare!</div>`) : ''}
-      </details>
-    </section>
+          <div class="row center-row">
+            <button class="btn small" id="contaZero">Azzera</button>
+            ${pax ? `<button class="btn small" id="contaTutti">Tutti presenti (${pax})</button>` : ''}
+          </div>
+          ${nomi.length ? `<details ${presenti && presenti < nomi.length ? 'open' : ''}>
+            <summary>Lista nomi · presenti ${presenti}/${nomi.length}</summary>
+            <div class="nomi">${nomi.map((n, k) => `<label class="chk nome ${T.check[n] ? 'on' : ''}"><input type="checkbox" data-nome="${k}" ${T.check[n] ? 'checked' : ''}> ${esc(n)}</label>`).join('')}</div>
+            <button class="btn small" id="checkZero">Azzera spunte</button>
+          </details>` : '<p class="small muted">Puoi inserire la lista dei nomi nella scheda del servizio.</p>'}
+        </section>
 
-    <section class="panel">
-      <div class="row between">
-        <h3>🗺️ Percorso${s.tappePrePioggia ? ' <span class="badge b-nuova">🌧️ variante al coperto</span>' : ''}</h3>
-        <button class="btn small rain-btn" id="btnTourPioggia">🌧️ Cattivo tempo: al coperto</button>
-      </div>
-      ${P.length ? `<ol class="tps">${P.map(rigaTappa).join('')}</ol>` : '<p class="muted">Nessuna tappa: aggiungile nella scheda del servizio.</p>'}
-    </section>
+        <section class="panel mord-2">
+          <details ${(s.whispers && s.whispers !== 'nessuno') || T.whispersOut > 0 ? 'open' : ''}>
+            <summary>🎧 Radioguide / Whispers ${T.whispersOut ? `· consegnati ${T.whispersOut}, rientrati ${T.whispersIn}` : ''}</summary>
+            ${s.whispersNote ? `<p class="small muted">${esc(s.whispersNote)}</p>` : ''}
+            <div class="whisp-grid">
+              <div class="whisp-box">
+                <span class="small muted">Consegnati ai turisti</span>
+                <div class="row center-row">
+                  <button type="button" class="btn small" data-wout="-1">−</button>
+                  <b class="whisp-num">${T.whispersOut}</b>
+                  <button type="button" class="btn small" data-wout="1">+</button>
+                  <button type="button" class="btn small" id="wOutTutti">= ${T.conta || pax || 0}</button>
+                </div>
+              </div>
+              <div class="whisp-box">
+                <span class="small muted">Riconsegnati a fine tour</span>
+                <div class="row center-row">
+                  <button type="button" class="btn small" data-win="-1">−</button>
+                  <b class="whisp-num">${T.whispersIn}</b>
+                  <button type="button" class="btn small" data-win="1">+</button>
+                  <button type="button" class="btn small" id="wInTutti">Tutti (${T.whispersOut})</button>
+                </div>
+              </div>
+            </div>
+            ${T.whispersOut > 0 ? (T.whispersIn >= T.whispersOut
+              ? `<div class="ok">✅ Tutti i ${T.whispersOut} ricevitori sono stati riconsegnati.</div>`
+              : `<div class="warn">⚠️ Mancano ancora <b>${T.whispersOut - T.whispersIn}</b> ricevitori da ritirare!</div>`) : ''}
+          </details>
+        </section>
 
-    <section class="panel">
-      <div class="row between">
-        <h3>✨ Approfondimenti e curiosità per il gruppo</h3>
-        <button class="btn primary small" id="btnTourAi">✨ Chiedi a Gemini</button>
-      </div>
-      <p class="small muted">Aneddoti storici, collegamenti col paese del gruppo, gastronomia locale o risposte rapide alle domande dei turisti.</p>
-      ${s.appuntiAI?.length ? `<details open>
-        <summary>📌 Appunti salvati (${s.appuntiAI.length} – consultabili anche offline)</summary>
-        <div class="ai-saved">${s.appuntiAI.map(a => `<div class="ai-card"><b>${esc(a.titolo)}</b><div class="small">${formattaMarkdown(a.testo)}</div></div>`).join('')}</div>
-      </details>` : ''}
-    </section>
+        <section class="panel mord-6">
+          <h3>📍 Punto di ritrovo e QR per i turisti</h3>
+          <div class="row wrap">
+            ${field('Luogo', `<input id="rLuogo" value="${esc(R.luogo)}" placeholder="es. Fontana di Piazza Pretoria">`, 'grow')}
+            ${field('Ora', `<input id="rOra" type="time" value="${esc(R.ora)}">`)}
+          </div>
+          <div class="row wrap">
+            <button class="btn small" data-plus="15">+15'</button>
+            <button class="btn small" data-plus="20">+20'</button>
+            <button class="btn small" data-plus="30">+30'</button>
+            <button class="btn small" data-plus="45">+45'</button>
+            <button class="btn small" id="rGeo">📍 Sono qui (GPS)</button>
+            ${R.coords ? `<span class="small muted">GPS: ${esc(R.coords)} <a href="#" id="rGeoX">rimuovi</a></span>` : ''}
+          </div>
+          <div class="row wrap actions">
+            <button class="btn primary" id="qrSchedaOspiti">📱 QR Scheda Ospiti (Programma + Ritrovo)</button>
+            <button class="btn" id="qrRitrovo" ${R.luogo || R.coords ? '' : 'disabled'}>🔳 QR solo mappa</button>
+            <button class="btn" id="shareRitrovo" ${R.luogo || R.coords ? '' : 'disabled'}>📤 Condividi testo</button>
+            ${db.profilo.telefono ? '<button class="btn" id="qrGuida">🔳 QR WhatsApp</button>' : ''}
+          </div>
+        </section>
 
-    <section class="panel">
-      <h3>📍 Punto di ritrovo</h3>
-      <div class="row wrap">
-        ${field('Luogo', `<input id="rLuogo" value="${esc(R.luogo)}" placeholder="es. Fontana di Piazza Pretoria">`, 'grow')}
-        ${field('Ora', `<input id="rOra" type="time" value="${esc(R.ora)}">`)}
-      </div>
-      <div class="row wrap">
-        <button class="btn small" data-plus="15">+15'</button>
-        <button class="btn small" data-plus="20">+20'</button>
-        <button class="btn small" data-plus="30">+30'</button>
-        <button class="btn small" data-plus="45">+45'</button>
-        <button class="btn small" id="rGeo">📍 Sono qui (GPS)</button>
-        ${R.coords ? `<span class="small muted">GPS: ${esc(R.coords)} <a href="#" id="rGeoX">rimuovi</a></span>` : ''}
-      </div>
-      <div class="row wrap actions">
-        <button class="btn primary" id="qrRitrovo" ${R.luogo || R.coords ? '' : 'disabled'}>🔳 QR mappa per i turisti</button>
-        <button class="btn" id="shareRitrovo" ${R.luogo || R.coords ? '' : 'disabled'}>📤 Condividi messaggio</button>
-        ${db.profilo.telefono ? '<button class="btn" id="qrGuida">🔳 QR WhatsApp guida</button>' : ''}
-      </div>
-    </section>
+        <section class="panel mord-7">
+          <div class="row between">
+            <h3>🚌 Autista e logistica ${s.autista ? '· ' + esc(s.autista) : ''}</h3>
+            <button type="button" class="btn small primary" id="btnLogisticaTour">🚻 Bagni & 🚌 Stalli Bus</button>
+          </div>
+          ${s.telAutista ? `<div class="grid-btn">
+            <a class="btn" target="_blank" href="${waLink(s.telAutista, `Ciao, gruppo ${ag?.nome || ''} pronto tra 10 minuti${R.luogo ? ' a ' + R.luogo : ''}.`)}">✅ Pronti tra 10'</a>
+            <a class="btn" target="_blank" href="${waLink(s.telAutista, `Ciao, siamo in ritardo di circa 15 minuti. Ti aggiorno a breve.`)}">⏱️ Ritardo 15'</a>
+            <a class="btn" target="_blank" href="${waLink(s.telAutista, `Ritrovo${R.ora ? ' alle ' + R.ora : ''}${R.luogo ? ': ' + R.luogo : ''} ${R.luogo || R.coords ? mapsUrl(R, zona) : ''}`.trim())}">📍 Invia ritrovo</a>
+            <a class="btn" href="${telLink(s.telAutista)}">📞 Chiama</a>
+          </div>` : '<p class="small muted">Aggiungi il telefono dell\'autista nella scheda del servizio per i messaggi rapidi.</p>'}
+        </section>
 
-    <section class="panel">
-      <div class="row between">
-        <h3>🚌 Autista e logistica ${s.autista ? '· ' + esc(s.autista) : ''}</h3>
-        <button type="button" class="btn small primary" id="btnLogisticaTour">🚻 Bagni & 🚌 Stalli Bus</button>
+        <section class="panel mord-8">
+          <h3>💶 Spese anticipate ${totSpese ? '· ' + eur(totSpese) : ''}</h3>
+          <form id="fSpesa" class="row wrap">
+            <input name="desc" id="inpSpesaDesc" placeholder="es. Biglietti Cappella Palatina" class="grow" required>
+            <button type="button" class="btn small" id="micSpesa" title="Detta spesa">🎤</button>
+            <input name="importo" type="number" step="0.01" min="0" placeholder="€" style="max-width:110px" required>
+            <button class="btn">Aggiungi</button>
+          </form>
+          ${T.spese.length ? `<table class="tot">${T.spese.map((x, k) => `<tr><td>${hhmm(x.t)} · ${esc(x.desc)}</td><td>${eur(x.importo)} <a href="#" data-delspesa="${k}">✕</a></td></tr>`).join('')}</table>` : ''}
+        </section>
+
+        <section class="panel mord-9">
+          <h3>📝 Diario e imprevisti</h3>
+          <form id="fLog" class="row wrap">
+            <input name="testo" id="inpLogTesto" placeholder="es. Cattedrale chiusa per funzione, invertite le tappe" class="grow" required>
+            <button type="button" class="btn small" id="micLog" title="Detta nota vocale">🎤</button>
+            <button class="btn">Annota</button>
+          </form>
+          ${T.log.length ? `<ul class="log">${T.log.map((x, k) => `<li><b>${hhmm(x.t)}</b> ${esc(x.testo)} <a href="#" data-dellog="${k}">✕</a></li>`).join('')}</ul>` : ''}
+        </section>
+
+        <section class="panel mord-10">
+          <h3>🆘 Emergenze e contatti</h3>
+          <div class="grid-btn">
+            <a class="btn danger" href="tel:112">🚑 Emergenza 112</a>
+            ${ag?.telefono ? `<a class="btn" href="${telLink(ag.telefono)}">🏢 ${esc(ag.nome)}</a>` : ''}
+            ${s.telContatto ? `<a class="btn" href="${telLink(s.telContatto)}">👤 ${esc(s.contatto || 'Capogruppo')}</a>` : ''}
+            ${s.telAutista ? `<a class="btn" href="${telLink(s.telAutista)}">🚌 Autista</a>` : ''}
+            <a class="btn" target="_blank" href="https://www.google.com/maps/search/farmacia/">💊 Farmacie vicine</a>
+            <a class="btn" target="_blank" href="https://www.google.com/maps/search/pronto+soccorso/">🏥 Pronto soccorso</a>
+          </div>
+        </section>
       </div>
-      ${s.telAutista ? `<div class="grid-btn">
-        <a class="btn" target="_blank" href="${waLink(s.telAutista, `Ciao, gruppo ${ag?.nome || ''} pronto tra 10 minuti${R.luogo ? ' a ' + R.luogo : ''}.`)}">✅ Pronti tra 10'</a>
-        <a class="btn" target="_blank" href="${waLink(s.telAutista, `Ciao, siamo in ritardo di circa 15 minuti. Ti aggiorno a breve.`)}">⏱️ Ritardo 15'</a>
-        <a class="btn" target="_blank" href="${waLink(s.telAutista, `Ritrovo${R.ora ? ' alle ' + R.ora : ''}${R.luogo ? ': ' + R.luogo : ''} ${R.luogo || R.coords ? mapsUrl(R, zona) : ''}`.trim())}">📍 Invia ritrovo</a>
-        <a class="btn" href="${telLink(s.telAutista)}">📞 Chiama</a>
-      </div>` : '<p class="small muted">Aggiungi il telefono dell\'autista nella scheda del servizio per i messaggi rapidi.</p>'}
-    </section>
-
-    <section class="panel">
-      <h3>💶 Spese anticipate ${totSpese ? '· ' + eur(totSpese) : ''}</h3>
-      <form id="fSpesa" class="row wrap">
-        <input name="desc" id="inpSpesaDesc" placeholder="es. Biglietti Cappella Palatina" class="grow" required>
-        <button type="button" class="btn small" id="micSpesa" title="Detta spesa">🎤</button>
-        <input name="importo" type="number" step="0.01" min="0" placeholder="€" style="max-width:110px" required>
-        <button class="btn">Aggiungi</button>
-      </form>
-      ${T.spese.length ? `<table class="tot">${T.spese.map((x, k) => `<tr><td>${hhmm(x.t)} · ${esc(x.desc)}</td><td>${eur(x.importo)} <a href="#" data-delspesa="${k}">✕</a></td></tr>`).join('')}</table>` : ''}
-    </section>
-
-    <section class="panel">
-      <h3>📝 Diario e imprevisti</h3>
-      <form id="fLog" class="row wrap">
-        <input name="testo" id="inpLogTesto" placeholder="es. Cattedrale chiusa per funzione, invertite le tappe" class="grow" required>
-        <button type="button" class="btn small" id="micLog" title="Detta nota vocale">🎤</button>
-        <button class="btn">Annota</button>
-      </form>
-      ${T.log.length ? `<ul class="log">${T.log.map((x, k) => `<li><b>${hhmm(x.t)}</b> ${esc(x.testo)} <a href="#" data-dellog="${k}">✕</a></li>`).join('')}</ul>` : ''}
-    </section>
-
-    <section class="panel">
-      <h3>🆘 Emergenze e contatti</h3>
-      <div class="grid-btn">
-        <a class="btn danger" href="tel:112">🚑 Emergenza 112</a>
-        ${ag?.telefono ? `<a class="btn" href="${telLink(ag.telefono)}">🏢 ${esc(ag.nome)}</a>` : ''}
-        ${s.telContatto ? `<a class="btn" href="${telLink(s.telContatto)}">👤 ${esc(s.contatto || 'Capogruppo')}</a>` : ''}
-        ${s.telAutista ? `<a class="btn" href="${telLink(s.telAutista)}">🚌 Autista</a>` : ''}
-        <a class="btn" target="_blank" href="https://www.google.com/maps/search/farmacia/">💊 Farmacie vicine</a>
-        <a class="btn" target="_blank" href="https://www.google.com/maps/search/pronto+soccorso/">🏥 Pronto soccorso</a>
-      </div>
-    </section>
+    </div>
 
     <div class="row actions">
       ${T.chiusoIl
@@ -362,7 +386,30 @@ function vTour(id) {
     T.tappe[i].conta = T.conta;
   }));
   $$('[data-undo]').forEach(b => b.onclick = () => { if (confirm('Annullare gli orari registrati per questa tappa?')) act(() => { delete T.tappe[Number(b.dataset.undo)]; if (!Object.keys(T.tappe).length) delete T.avviatoIl; }); });
+  $$('[data-gal]').forEach(b => b.onclick = () => apriCartelletta(b.dataset.gal));
   $$('[data-ai]').forEach(b => b.onclick = () => apriAssistenteAI(s.id, b.dataset.ai));
+  $('#btnTourTts').onclick = () => avviaRipassoVocale(s.titolo || 'Appunti del tour', testoRipassoServizio(s));
+  $$('[data-ttsai]').forEach(b => b.onclick = () => {
+    const a = s.appuntiAI[Number(b.dataset.ttsai)];
+    if (a) avviaRipassoVocale(a.titolo, a.testo);
+  });
+  $('#qrSchedaOspiti').onclick = () => mostraQrSchedaOspiti(s);
+  if (T.mappaAperta) setTimeout(() => montaMappaTour('tourMapBox', s), 30);
+  $('#hdrMappaTour').onclick = () => {
+    T.mappaAperta = !T.mappaAperta;
+    save();
+    const box = $('#tourMapBox');
+    $('#hdrMappaTour').textContent = `${T.mappaAperta ? '▼' : '▶'} 🗺️ Mappa live del tour`;
+    if (T.mappaAperta) {
+      box.style.display = 'block';
+      box.style.marginTop = '10px';
+      montaMappaTour('tourMapBox', s);
+    } else {
+      box.style.display = 'none';
+    }
+  };
+  $('#btnGeofence').onclick = () => toggleGeofenceTour(s, () => vTour(id));
+  if (typeof ultimaPosGps !== 'undefined' && ultimaPosGps) valutaGeofencePosizione(s, ultimaPosGps.lat, ultimaPosGps.lng);
   $$('[data-tmove]').forEach(b => b.onclick = () => act(() => {
     const [idx, dir] = b.dataset.tmove.split(':').map(Number);
     const j = idx + dir;

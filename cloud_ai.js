@@ -581,6 +581,7 @@ function apriAssistenteAI(servizioOrId, tappaIdDefault = '') {
             <div class="row between" style="margin-bottom:6px">
               <b>${esc(ultimaRisposta.titolo)}</b>
               <div class="row">
+                <button type="button" class="btn small" id="aiListen" title="Ascolta in cuffia">🔊 Ascolta</button>
                 <button type="button" class="btn small" id="aiCopy">📋 Copia</button>
                 ${s ? '<button type="button" class="btn small primary" id="aiPin">📌 Salva offline nel tour</button>' : ''}
               </div>
@@ -588,6 +589,9 @@ function apriAssistenteAI(servizioOrId, tappaIdDefault = '') {
             <div>${formattaMarkdown(testo)}</div>
           </div>`;
         out.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        $('#aiListen', out).onclick = () => {
+          if (typeof avviaRipassoVocale === 'function') avviaRipassoVocale(ultimaRisposta.titolo, testo);
+        };
         $('#aiCopy', out).onclick = async () => {
           try { await navigator.clipboard.writeText(testo); toast('Testo copiato'); } catch {}
         };

@@ -190,9 +190,25 @@ function apriModaleLogistica(zonaIniziale = 'Palermo', telAutista = '') {
             <a class="btn small" target="_blank" rel="noopener" href="${mapHref(b)}">🗺️ Apri mappa</a>
           </div>
         </div>`).join('')}
+      </div>
+
+      <div class="row between" style="margin-top:12px">
+        <h3>⭐ I miei punti di fiducia (${esc(zAttiva)})</h3>
+        <button type="button" class="btn small" id="logAddPoi">+ Nuovo POI</button>
+      </div>
+      <div class="rain-list">
+        ${(db.pois || []).filter(p => p.zona === zAttiva).map(p => {
+          const cat = POI_CATS[p.cat] || POI_CATS.altro;
+          return `<div class="rain-row">
+            <div><b>${cat.ico} ${esc(p.nome)}</b> <span class="small muted">(${esc(cat.l)})</span></div>
+            ${p.note ? `<div class="small muted">${esc(p.note)}</div>` : ''}
+            ${p.lat != null ? `<div class="row wrap" style="margin-top:6px"><a class="btn small" target="_blank" rel="noopener" href="${urlMappaSmart(p.lat, p.lng, p.nome)}">🗺️ Apri mappa</a></div>` : ''}
+          </div>`;
+        }).join('') || '<p class="small muted">Nessun punto di fiducia salvato in questa zona.</p>'}
       </div>`;
 
     $('#logClose', dlg).onclick = () => dlg.close();
+    $('#logAddPoi', dlg).onclick = () => modalePoi(null, () => apriModaleLogistica(zAttiva, telAutista));
     $$('[data-zlog]', dlg).forEach(b => b.onclick = () => { zAttiva = b.dataset.zlog; draw(); });
   };
 
@@ -329,7 +345,7 @@ function vStatistiche(annoParam) {
 
     <section class="panel">
       <h3>🏢 Agenzie: fatturato e puntualità nei pagamenti</h3>
-      ${perAg.length ? `<table class="tot">
+      ${perAg.length ? `<div class="table-wrap"><table class="tot tot-multi">
         <tr><td><b>Agenzia</b></td><td><b>Servizi</b></td><td><b>Da incassare</b></td><td><b>Tempi incasso</b></td><td><b>Totale</b></td></tr>
         ${perAg.map(x => {
           const ritardo = x.ggMedi != null && x.ggMedi > x.pattuiti + 5;
@@ -341,7 +357,7 @@ function vStatistiche(annoParam) {
             <td><b>${eur(x.tot)}</b></td>
           </tr>`;
         }).join('')}
-      </table>` : '<p class="muted">Nessun servizio confermato nel periodo selezionato.</p>'}
+      </table></div>` : '<p class="muted">Nessun servizio confermato nel periodo selezionato.</p>'}
     </section>
 
     <div class="grid2">

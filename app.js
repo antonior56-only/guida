@@ -37,7 +37,8 @@ function migrate(d) {
     });
   }
   d.pacchetti ??= [];
-  d.versione = 5;
+  d.pois ??= structuredClone(DEFAULT_POIS);
+  d.versione = 6;
   d.profilo = { ...structuredClone(DEFAULT_DB.profilo), ...(d.profilo || {}) };
   d.profilo.tariffe = { ...DEFAULT_DB.profilo.tariffe, ...(d.profilo.tariffe || {}) };
   d.seq ??= 1;
@@ -194,12 +195,19 @@ const routes = {
   dashboard: vDashboard, richieste: vRichieste, agenda: vAgenda, agenzie: vAgenzie,
   siti: vSiti, impostazioni: vImpostazioni, servizio: vServizio, preventivo: vPreventivo,
   tour: p => vTour(p), // definita in tour.js
-  statistiche: p => vStatistiche(p) // definita in extra.js
+  statistiche: p => vStatistiche(p), // definita in extra.js
+  ospiti: p => vOspiti(p) // definita in tourforge_plus.js (vista sola lettura per i turisti via QR)
 };
 function render() {
   const [r, p] = (location.hash.slice(2) || 'dashboard').split('/');
   const route = routes[r] ? r : 'dashboard';
+  if (route !== 'ospiti') document.body.classList.remove('guest-mode');
   $$('.tabs a').forEach(a => a.classList.toggle('active', a.dataset.route === route || (route === 'servizio' && a.dataset.route === 'richieste')));
+  const isNuovo = route === 'servizio' && (!p || p === 'nuovo');
+  $$('.mobile-nav a[data-route]').forEach(a => a.classList.toggle('active',
+    isNuovo ? a.dataset.route === 'nuovo' : (a.dataset.route === route || (route === 'servizio' && a.dataset.route === 'richieste'))
+  ));
+  try { $('.tabs a.active')?.scrollIntoView({ inline: 'center', block: 'nearest' }); } catch {}
   window.scrollTo(0, 0);
   routes[route](p ? decodeURIComponent(p) : undefined);
 }
@@ -278,9 +286,9 @@ function vRichieste(filtro) {
   const f = filtro || 'tutte';
   app.innerHTML = `
     <div class="panel">
-      <div class="row wrap">
+      <div class="row wrap filter-bar">
         <input id="q" type="search" placeholder="Cerca agenzia, luogo, riferimento, note…" class="grow">
-        <select id="fAg"><option value="">Tutte le agenzie</option>${db.agenzie.map(a => `<option value="${a.id}">${esc(a.nome)}</option>`).join('')}</select>
+        <select id="fAg" class="sel-auto"><option value="">Tutte le agenzie</option>${db.agenzie.map(a => `<option value="${a.id}">${esc(a.nome)}</option>`).join('')}</select>
         <label class="chk"><input type="checkbox" id="fPassati"> mostra passati</label>
       </div>
       <div class="chips">
@@ -332,7 +340,10 @@ function vServizio(id) {
     <div class="col">
       <section class="panel">
         <div class="row between"><h2>${nuovo ? 'Nuova richiesta' : 'Servizio'}</h2>
-          ${!nuovo ? `<div class="row wrap"><a class="btn primary" href="#/tour/${s.id}">🚶 Modalità tour</a><a class="btn" href="#/preventivo/${s.id}">📄 Preventivo</a><button type="button" class="btn" id="btnVigiliaServ">📲 Vigilia</button><button type="button" class="btn" id="btnDup">⧉ Duplica</button></div>` : ''}
+          <div class="row wrap">
+            ${!nuovo ? `<a class="btn primary" href="#/tour/${s.id}">🚶 Modalità tour</a><a class="btn" href="#/preventivo/${s.id}">📄 Preventivo</a><button type="button" class="btn" id="btnVigiliaServ">📲 Vigilia</button><button type="button" class="btn" id="btnDup">⧉ Duplica</button>` : ''}
+            <button class="btn ${nuovo ? 'primary' : ''}" type="submit">💾 Salva</button>
+          </div>
         </div>
         <div class="row between" style="margin-bottom:4px">
           <span class="small muted"><b>📋 Testo originale</b> (incolla WhatsApp o email ricevuta)</span>
@@ -389,9 +400,11 @@ function vServizio(id) {
           <h3>Itinerario</h3>
           <div class="row wrap">
             <button type="button" class="btn small primary" id="btnOttimizza" title="Riordina automaticamente le tappe partendo dal punto d'incontro e rispettando gli orari di apertura/chiusura">🧭 Ottimizza ordine</button>
-            <button type="button" class="btn small" id="btnMappaTragitto" title="Apri il percorso completo su Google Maps">🗺️ Mappa</button>
+            <button type="button" class="btn small" id="btnMappaInterna" title="Visualizza la mappa interattiva interna con tappe, bagni, bus e POI">🗺️ Mappa interna</button>
+            <button type="button" class="btn small" id="btnMappaTragitto" title="Apri indicazioni esterne su Google Maps">↗ Maps</button>
             <button type="button" class="btn small" id="btnPioggiaServ">🌧️ Cattivo tempo</button>
             <button type="button" class="btn small" id="btnAiServ">✨ Gemini AI</button>
+            <button type="button" class="btn small" id="btnTtsServ" title="Ascolta il ripasso vocale degli appunti in cuffia">🔊 Ascolta</button>
           </div>
         </div>
         <div class="row wrap">
@@ -405,8 +418,11 @@ function vServizio(id) {
         <div id="percorso" class="percorso" style="margin:0 0 12px"></div>
         <p class="muted small" style="margin:6px 0">➕ <b>Aggiungi o rimuovi siti dal catalogo</b> (spuntali qui sotto; l'ordine si gestisce nel riquadro qui sopra con <b>🧭 Ottimizza ordine</b> o coi tasti <b>↑ Su</b> / <b>↓ Giù</b>):</p>
         <div class="tappe">
-          ${zone.map(z => `<fieldset><legend>${esc(z)}</legend>${db.siti.filter(x => x.zona === z).map(t => `
-            <label class="chk tappa"><input type="checkbox" data-sito="${t.id}" ${tappe.includes(t.id) ? 'checked' : ''}><span class="ord-pill" data-ord="${t.id}"></span> <span title="${t.coperto ? 'Al coperto' : 'All\'aperto'}">${t.coperto ? '🏛️' : '☀️'}</span> ${esc(t.nome)} <small class="muted">${t.durata}'</small></label>`).join('')}</fieldset>`).join('')}
+          ${zone.map(z => {
+            const sitiZona = db.siti.filter(x => x.zona === z);
+            return `<fieldset class="${sitiZona.length > 8 ? 'zona-ampia' : ''}"><legend>${esc(z)}</legend><div class="zona-list">${sitiZona.map(t => `
+            <label class="chk tappa"><input type="checkbox" data-sito="${t.id}" ${tappe.includes(t.id) ? 'checked' : ''}><span class="ord-pill" data-ord="${t.id}"></span> <span title="${t.coperto ? 'Al coperto' : 'All\'aperto'}">${t.coperto ? '🏛️' : '☀️'}</span> ${esc(t.nome)} <small class="muted">${t.durata}'</small></label>`).join('')}</div></fieldset>`;
+          }).join('')}
         </div>
       </section>
 
@@ -698,6 +714,14 @@ function vServizio(id) {
     }
   });
 
+  $('#btnMappaInterna').addEventListener('click', () => {
+    const cur = { ...s, ...read() };
+    apriMappaInternaModale(cur);
+  });
+  $('#btnTtsServ').addEventListener('click', () => {
+    const cur = { ...s, ...read() };
+    avviaRipassoVocale(cur.titolo || 'Ripasso itinerario', testoRipassoServizio(cur));
+  });
   $('#btnMappaTragitto').addEventListener('click', () => {
     const cur = { ...s, ...read() };
     const u = urlGoogleMapsPercorso(cur);
@@ -974,15 +998,23 @@ function modaleAgenzia(id, onSave) {
 // ---------- Siti ----------
 function vSiti() {
   const zone = [...new Set(db.siti.map(x => x.zona))];
+  db.pois ??= structuredClone(DEFAULT_POIS);
   app.innerHTML = `
   <section class="panel">
     <div class="row between"><h2>Siti e tappe</h2><button class="btn primary" id="btnAddSito">+ Nuovo sito</button></div>
     <p class="muted small">⚠️ Costi d'ingresso e giorni di chiusura sono da inserire/verificare: orari e tariffe cambiano spesso. La data dell'ultima modifica è mostrata accanto a ogni sito.</p>
     ${zone.map(z => `<h3>${esc(z)}</h3><div class="cards">${db.siti.filter(x => x.zona === z).map(t => {
       const u = safeUrl(t.url);
+      const nTav = typeof tavoleDelSito === 'function' ? tavoleDelSito(t.id).length : 0;
       return `
       <div class="card">
-        <div class="card-h"><strong>${t.coperto ? '🏛️' : '☀️'} ${esc(t.nome)}</strong><button class="btn small" data-edit="${t.id}">Modifica</button></div>
+        <div class="card-h">
+          <strong>${t.coperto ? '🏛️' : '☀️'} ${esc(t.nome)}</strong>
+          <div class="row">
+            <button class="btn small" data-gal="${t.id}" title="Cartelletta tavole e immagini didattiche">🖼️${nTav ? ' ' + nTav : ''}</button>
+            <button class="btn small" data-edit="${t.id}">Modifica</button>
+          </div>
+        </div>
         <div>${t.coperto ? 'Al coperto' : 'All\'aperto'} · ~${t.durata}' · ingresso ${num(t.costo) ? eur(t.costo) : '<span class="muted">n.d.</span>'} · ${(t.chiuso || []).length ? 'chiuso ' + t.chiuso.map(g => GIORNI[g]).join(', ') : '<span class="muted">nessun giorno fisso</span>'}</div>
         <div class="small">🕒 Feriali: <b>${esc(t.orariFeriali || 'sempre accessibile')}</b>${t.orariFestivi ? ` · Festivi: <b>${esc(t.orariFestivi)}</b>` : ''}</div>
         ${u ? `<div class="small">🌐 <a href="${esc(u)}" target="_blank" rel="noopener">${esc(dominioUrl(u))} – verifica orari e tariffe ↗</a></div>` : ''}
@@ -990,9 +1022,34 @@ function vSiti() {
         <div class="small muted">${t.verificato ? 'Verificato il ' + fmtData(t.verificato) : 'Mai verificato'}</div>
       </div>`;
     }).join('')}</div>`).join('')}
+  </section>
+
+  <section class="panel">
+    <div class="row between">
+      <h2>⭐ I miei punti di fiducia (POI fuori preventivo)</h2>
+      <button class="btn primary" id="btnAddPoi">+ Nuovo POI</button>
+    </div>
+    <p class="muted small">Pasticcerie e bar fidati per la pausa, botteghe artigiane, punti ombra, fontanelle e belvedere: compaiono sulla tua mappa in Modalità Tour ma non entrano mai nei preventivi per le agenzie.</p>
+    <div class="cards">
+      ${db.pois.map(p => {
+        const cat = POI_CATS[p.cat] || POI_CATS.altro;
+        return `<div class="card">
+          <div class="card-h">
+            <strong>${cat.ico} ${esc(p.nome)}</strong>
+            <button class="btn small" data-editpoi="${p.id}">Modifica</button>
+          </div>
+          <div class="small">${esc(p.zona)} · ${esc(cat.l)}</div>
+          ${p.note ? `<div class="small muted">${esc(p.note)}</div>` : ''}
+          ${p.lat != null ? `<div class="small"><a href="${urlMappaSmart(p.lat, p.lng, p.nome)}" target="_blank" rel="noopener">🗺️ Apri mappa ↗</a></div>` : ''}
+        </div>`;
+      }).join('')}
+    </div>
   </section>`;
   $('#btnAddSito').addEventListener('click', () => modaleSito(null));
   $$('[data-edit]').forEach(b => b.addEventListener('click', () => modaleSito(b.dataset.edit)));
+  $$('[data-gal]').forEach(b => b.addEventListener('click', () => apriCartelletta(b.dataset.gal)));
+  $('#btnAddPoi').addEventListener('click', () => modalePoi(null, render));
+  $$('[data-editpoi]').forEach(b => b.addEventListener('click', () => modalePoi(b.dataset.editpoi, render)));
 }
 
 function modaleSito(id) {
@@ -1314,5 +1371,5 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   aggiornaBadgeCloud();
   render();
-  if (cloudAttivo() && navigator.onLine) jsonbinPull({ auto: true });
+  if (!location.hash.startsWith('#/ospiti/') && cloudAttivo() && navigator.onLine) jsonbinPull({ auto: true });
 });

@@ -728,7 +728,7 @@ function costruisciUrlSchedaOspiti(s) {
   const payload = {
     g: p.nome || '',
     p: p.telefono || '',
-    l: s.lingua || 'Inglese',
+    l: s.lingua || 'Italiano',
     d: s.data || '',
     t: s.titolo || '',
     m: (R.luogo || mLat) ? [R.luogo || '', R.ora || '', mLat, mLng] : (s.puntoIncontro ? [s.puntoIncontro, s.ora || '', null, null] : null),

@@ -73,7 +73,7 @@ function messaggioVigiliaCapogruppo(s) {
     Portoghese: `Olá${s.contatto ? ' ' + s.contatto : ''}! Sou ${p.nome || 'o seu guia de turismo'} para o passeio de amanhã (${s.data}, ${ora}). Confirmo o nosso encontro às ${ora} em: ${luogo}. Até amanhã! Cumprimentos, ${firma}`,
     Italiano: `Buonasera${s.contatto ? ' ' + s.contatto : ''}! Sono ${p.nome || 'la guida turistica'} per la visita di domani (${dataIt}). Confermo il nostro incontro alle ore ${ora} presso: ${luogo}. A domani! ${firma}`
   };
-  return templates[s.lingua] || templates.Inglese;
+  return templates[s.lingua] || templates.Italiano;
 }
 
 function messaggioVigiliaAutista(s) {

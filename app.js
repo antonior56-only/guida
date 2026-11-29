@@ -319,7 +319,7 @@ function vServizio(id) {
   if (!nuovo && !orig) { app.innerHTML = '<p class="panel">Servizio non trovato.</p>'; return; }
   const s = nuovo ? {
     id: uid(), stato: 'nuova', fonte: 'whatsapp', agenziaId: db.agenzie[0]?.id || '', rifAgenzia: '',
-    data: addDays(oggiISO(), 1), ora: '09:00', durata: 'mezza', oreExtra: 0, pax: '', lingua: 'Inglese',
+    data: addDays(oggiISO(), 1), ora: '09:00', durata: 'mezza', oreExtra: 0, pax: '', lingua: 'Italiano',
     puntoIncontro: '', titolo: '', tappe: [], slots: {}, whispers: 'nessuno', whispersNote: '', whispersCosto: '', whispersInclusi: false,
     isPenale: false, penalePct: 50, suppLingua: false, festivo: false, ingressiInclusi: false, prezzoManuale: '',
     contatto: '', telContatto: '', autista: '', esigenze: '', note: '', testoOriginale: ''
@@ -363,7 +363,7 @@ function vServizio(id) {
         </div>
         <div class="row wrap">
           ${field('N° partecipanti', inp('pax', s.pax, 'number', 'min="1"'))}
-          ${field('Lingua', sel('lingua', s.lingua, LINGUE.map(l => [l, l])))}
+          ${field('Lingua', sel('lingua', s.lingua || 'Italiano', LINGUE.map(l => [l, l])))}
           ${field('Punto d\'incontro (varia l\'ordine di vicinanza delle tappe)', `<div class="row"><input name="puntoIncontro" value="${esc(s.puntoIncontro ?? '')}" placeholder="Hotel, porto, piazza, indirizzo…" list="luoghi"><button type="button" class="btn small" id="btnGeoIncontro" title="Trova coordinate GPS di un hotel o indirizzo specifico">📍</button></div>`, 'grow')}
         </div>
         <div id="infoIncontro" class="small muted" style="margin:-4px 0 8px"></div>
@@ -1245,7 +1245,7 @@ function vImpostazioni() {
       <button class="btn" type="button" id="btnForceUpdate">🔄 Aggiorna versione app</button>
       <button class="btn danger" id="btnReset">Cancella tutti i dati</button>
     </div>
-    <p class="muted small">Versione app: <b>v15</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
+    <p class="muted small">Versione app: <b>v16</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
   </section>`;
 
   $('#fProf').addEventListener('submit', e => {

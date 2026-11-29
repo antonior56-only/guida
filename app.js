@@ -203,10 +203,6 @@ function render() {
   const route = routes[r] ? r : 'dashboard';
   if (route !== 'ospiti') document.body.classList.remove('guest-mode');
   $$('.tabs a').forEach(a => a.classList.toggle('active', a.dataset.route === route || (route === 'servizio' && a.dataset.route === 'richieste')));
-  const isNuovo = route === 'servizio' && (!p || p === 'nuovo');
-  $$('.mobile-nav a[data-route]').forEach(a => a.classList.toggle('active',
-    isNuovo ? a.dataset.route === 'nuovo' : (a.dataset.route === route || (route === 'servizio' && a.dataset.route === 'richieste'))
-  ));
   try { $('.tabs a.active')?.scrollIntoView({ inline: 'center', block: 'nearest' }); } catch {}
   window.scrollTo(0, 0);
   routes[route](p ? decodeURIComponent(p) : undefined);
@@ -1232,15 +1228,16 @@ function vImpostazioni() {
   </section>
 
   <section class="panel">
-    <h2>Backup locale dei dati</h2>
+    <h2>Backup locale e aggiornamento app</h2>
     <p class="muted small">Oltre a JSONBin.io, è buona abitudine scaricare periodicamente una copia di sicurezza sul computer o su Google Drive.</p>
     <div class="row wrap">
       <button class="btn" id="btnExport">⬇️ Scarica backup (JSON)</button>
       <label class="btn">⬆️ Ripristina backup<input type="file" id="fileImport" accept=".json,application/json" hidden></label>
       <button class="btn" id="btnCsv">📊 Esporta servizi (Excel/CSV)</button>
+      <button class="btn" type="button" id="btnForceUpdate">🔄 Aggiorna versione app</button>
       <button class="btn danger" id="btnReset">Cancella tutti i dati</button>
     </div>
-    <p class="muted small">${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
+    <p class="muted small">Versione app: <b>v14</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
   </section>`;
 
   $('#fProf').addEventListener('submit', e => {
@@ -1346,6 +1343,20 @@ function vImpostazioni() {
       db = migrate(d); save(); toast('Backup ripristinato'); render();
     } catch { alert('File non valido.'); }
   });
+  $('#btnForceUpdate').addEventListener('click', async () => {
+    try {
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r => r.unregister()));
+      }
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map(k => caches.delete(k)));
+      }
+    } catch {}
+    toast('🔄 Ricaricamento ultima versione…');
+    setTimeout(() => location.reload(), 250);
+  });
   $('#btnReset').addEventListener('click', () => {
     if (!confirm('Cancellare TUTTI i dati? Scarica prima un backup!')) return;
     if (prompt('Scrivi CANCELLA per confermare') !== 'CANCELLA') return;
@@ -1362,7 +1373,9 @@ function scarica(nome, contenuto, tipo) {
 
 // ---------- Avvio ----------
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') e.target.close(); });
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('sw.js').then(reg => reg.update()).catch(() => {});
+}
 document.addEventListener('DOMContentLoaded', () => {
   $('#cloudBtn')?.addEventListener('click', async () => {
     if (!cloudAttivo()) { location.hash = '#/impostazioni'; toast('Configura qui JSONBin.io per il salvataggio Cloud'); return; }

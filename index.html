@@ -7,55 +7,43 @@
   <meta name="theme-color" content="#b5432a">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="leaflet.css">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="leaflet.css?v=14">
+  <link rel="stylesheet" href="style.css?v=14">
 </head>
 <body>
   <header class="topbar no-print">
-    <div class="topbar-in">
-      <a href="#/dashboard" class="logo">🧭 GuidaPA</a>
-      <div class="row topbar-act">
-        <button type="button" id="cloudBtn" class="btn small cloud-off">☁️ Locale</button>
-        <a href="#/servizio/nuovo" class="btn primary">+ Nuova<span class="hide-xs"> richiesta</span></a>
-      </div>
+    <a href="#/dashboard" class="logo">🧭 GuidaPA</a>
+    <div class="row topbar-act">
+      <button type="button" id="cloudBtn" class="btn small cloud-off">☁️ Locale</button>
+      <a href="#/servizio/nuovo" class="btn primary">+ Nuova<span class="hide-xs"> richiesta</span></a>
     </div>
   </header>
 
   <nav class="tabs no-print" aria-label="Sezioni principali">
-    <div class="tabs-in">
-      <a href="#/dashboard" data-route="dashboard">🏠 Oggi</a>
-      <a href="#/richieste" data-route="richieste">📥 Richieste</a>
-      <a href="#/tour" data-route="tour">🚶 Tour</a>
-      <a href="#/agenda" data-route="agenda">📅 Agenda</a>
-      <a href="#/agenzie" data-route="agenzie">🏢 Agenzie</a>
-      <a href="#/siti" data-route="siti">🏛️ Siti</a>
-      <a href="#/statistiche" data-route="statistiche">📊 Statistiche</a>
-      <a href="#/impostazioni" data-route="impostazioni">⚙️ Profilo e dati</a>
-      <a href="Manuale_Uso_GuidaPA.pdf" target="_blank" rel="noopener">📖 Manuale PDF</a>
-    </div>
+    <a href="#/dashboard" data-route="dashboard">🏠 Oggi</a>
+    <a href="#/richieste" data-route="richieste">📥 Richieste</a>
+    <a href="#/tour" data-route="tour">🚶 Tour</a>
+    <a href="#/agenda" data-route="agenda">📅 Agenda</a>
+    <a href="#/agenzie" data-route="agenzie">🏢 Agenzie</a>
+    <a href="#/siti" data-route="siti">🏛️ Siti</a>
+    <a href="#/statistiche" data-route="statistiche">📊 Statistiche</a>
+    <a href="#/impostazioni" data-route="impostazioni">⚙️ Profilo e dati</a>
+    <a href="Manuale_Uso_GuidaPA.pdf" target="_blank" rel="noopener">📖 Manuale PDF</a>
   </nav>
 
   <main id="app"></main>
 
-  <nav class="mobile-nav no-print" aria-label="Barra rapida smartphone">
-    <a href="#/dashboard" data-route="dashboard"><span>🏠</span><small>Oggi</small></a>
-    <a href="#/richieste" data-route="richieste"><span>📥</span><small>Richieste</small></a>
-    <a href="#/servizio/nuovo" class="mnav-new" data-route="nuovo"><span>＋</span><small>Nuova</small></a>
-    <a href="#/tour" data-route="tour"><span>🚶</span><small>Tour</small></a>
-    <a href="#/agenda" data-route="agenda"><span>📅</span><small>Agenda</small></a>
-  </nav>
-
   <dialog id="modal"><div id="modalBody"></div></dialog>
   <div id="toast" class="no-print"></div>
 
-  <script src="leaflet.js"></script>
-  <script src="qrcode.js"></script>
-  <script src="data.js"></script>
-  <script src="app.js"></script>
-  <script src="percorso.js"></script>
-  <script src="cloud_ai.js"></script>
-  <script src="tour.js"></script>
-  <script src="extra.js"></script>
-  <script src="tourforge_plus.js"></script>
+  <script src="leaflet.js?v=14"></script>
+  <script src="qrcode.js?v=14"></script>
+  <script src="data.js?v=14"></script>
+  <script src="app.js?v=14"></script>
+  <script src="percorso.js?v=14"></script>
+  <script src="cloud_ai.js?v=14"></script>
+  <script src="tour.js?v=14"></script>
+  <script src="extra.js?v=14"></script>
+  <script src="tourforge_plus.js?v=14"></script>
 </body>
 </html>

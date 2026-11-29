@@ -180,7 +180,7 @@ function vTour(id) {
   <div class="tour tour-live">
     <div class="tour-top">
       <a class="btn small" href="#/servizio/${s.id}">← Scheda</a>
-      <div class="grow center"><b>${esc(s.titolo || percorsoTesto(s) || 'Tour')}</b><div class="small muted">${esc(ag?.nome || '')} · ${esc(s.lingua)} · ${fmtData(s.data)}</div></div>
+      <div class="grow center tour-tit"><b>${esc(s.titolo || percorsoTesto(s) || 'Tour')}</b><div class="small muted">${esc(ag?.nome || '')} · ${esc(s.lingua)} · ${fmtData(s.data)}</div></div>
       <div class="clock" id="tClock"></div>
     </div>
     ${s.data !== oggiISO() ? `<div class="warn">📆 Questo servizio è previsto per ${fmtData(s.data)}, non oggi.</div>` : ''}

@@ -311,10 +311,12 @@ function apriPianoPioggia(servizioRef, { inTour = false, onApply = null } = {}) 
   };
 
   const aggiornaAnteprima = () => {
+    const riep = $('#rainRiepilogo', dlg);
+    if (!riep) return;
     const nuove = calcolaNuoveTappe();
     const minPrima = (servizioRef.tappe || []).reduce((a, id) => a + num(sito(id)?.durata), 0);
     const minDopo = nuove.reduce((a, id) => a + num(sito(id)?.durata), 0);
-    $('#rainRiepilogo', dlg).innerHTML = nuove.length
+    riep.innerHTML = nuove.length
       ? `<b>Nuovo percorso (${minDopo}' vs ${minPrima}' prima):</b><br>${nuove.map((id, i) => {
           const st = sito(id);
           return `<span class="step">${st?.coperto ? '🏛️' : '☀️'} ${i + 1}. ${esc(st?.nome || id)}</span>`;
@@ -322,7 +324,7 @@ function apriPianoPioggia(servizioRef, { inTour = false, onApply = null } = {}) 
       : '<span class="muted">Nessuna tappa nel nuovo percorso.</span>';
   };
   aggiornaAnteprima();
-  dlg.addEventListener('change', aggiornaAnteprima);
+  $('.rain-modal', dlg)?.addEventListener('change', aggiornaAnteprima);
 
   $('#btnRainClose', dlg).onclick = () => dlg.close();
 

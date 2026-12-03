@@ -171,17 +171,24 @@ function simulaScaletta(s, tappeIds) {
         fine = inizio + dur;
         esito = slotMin - arrivo > 15 ? 'attesa' : 'ok';
         notaOrario = `🎟️ Slot prenotato ${slot.ora}${slot.codice ? ' · Cod: ' + slot.codice : ''}`;
-      } else if (arrivo > slotMin + 5) {
-        esito = 'fuori_orario';
-        violazioni++;
-        penalitaOrario += 120000 + (arrivo - slotMin) * 60;
-        notaOrario = `⏰ Arrivo ${fmtOrario(arrivo)} oltre lo slot prenotato delle ${slot.ora}!`;
-      } else {
+      } else if (arrivo < slotMin) {
         totAttesa += slotMin - arrivo;
         inizio = slotMin;
         fine = inizio + dur;
         esito = 'attesa';
         notaOrario = `⏳ Slot alle ${slot.ora} (anticipo ${slotMin - arrivo}')`;
+      } else if (arrivo <= slotMin + 5) {
+        const rit = arrivo - slotMin;
+        inizio = arrivo;
+        fine = inizio + dur;
+        esito = 'attesa';
+        penalitaOrario += rit * 40;
+        notaOrario = `⚠️ Slot ${slot.ora}: arrivo al limite (${fmtOrario(arrivo)}, in ritardo di ${rit}')${slot.codice ? ' · Cod: ' + slot.codice : ''}`;
+      } else {
+        esito = 'fuori_orario';
+        violazioni++;
+        penalitaOrario += 120000 + (arrivo - slotMin) * 60;
+        notaOrario = `⏰ Arrivo ${fmtOrario(arrivo)} oltre lo slot prenotato delle ${slot.ora}!`;
       }
     } else if (!info.fasce.length) {
       esito = 'chiuso';

@@ -60,8 +60,15 @@ function migrate(d) {
 }
 function save() {
   db.updatedAt = new Date().toISOString();
-  localStorage.setItem(LS_KEY, JSON.stringify(db));
+  try {
+    localStorage.setItem(LS_KEY, JSON.stringify(db));
+  } catch (err) {
+    console.error(err);
+    toast('⚠️ Memoria locale piena (QuotaExceeded): esporta un backup o rimuovi dati pesanti');
+    return false;
+  }
   if (typeof pianificaCloudSync === 'function') pianificaCloudSync();
+  return true;
 }
 
 // ---------- Utilità ----------
@@ -1259,7 +1266,7 @@ function vImpostazioni() {
       <button class="btn" type="button" id="btnForceUpdate">🔄 Aggiorna versione app</button>
       <button class="btn danger" id="btnReset">Cancella tutti i dati</button>
     </div>
-    <p class="muted small">Versione app: <b>v17</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
+    <p class="muted small">Versione app: <b>v18</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
   </section>`;
 
   $('#fProf').addEventListener('submit', e => {

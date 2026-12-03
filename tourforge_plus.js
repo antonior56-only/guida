@@ -32,6 +32,7 @@ function urlMappaSmart(lat, lng, query = '') {
 
 // ---------- 1 & 2. Mappa interattiva Leaflet + Geofencing GPS ----------
 let leafletMap = null;
+let leafletResizeTimer = null;
 let leafletLayers = {};
 let gpsWatchId = null;
 let ultimaPosGps = null;
@@ -142,6 +143,7 @@ function montaMappaTour(containerId, s, { mostraControlliLayer = true } = {}) {
     <div id="${containerId}_canvas" class="map-canvas"></div>`;
 
   const canvasEl = document.getElementById(`${containerId}_canvas`);
+  if (leafletResizeTimer) { clearTimeout(leafletResizeTimer); leafletResizeTimer = null; }
   if (leafletMap) { try { leafletMap.remove(); } catch {} leafletMap = null; }
 
   const map = L.map(canvasEl, { zoomControl: true, attributionControl: true });
@@ -263,7 +265,12 @@ function montaMappaTour(containerId, s, { mostraControlliLayer = true } = {}) {
     else map.setView([38.1157, 13.3614], 14);
   };
   fitPercorso();
-  setTimeout(() => map.invalidateSize(), 120);
+  leafletResizeTimer = setTimeout(() => {
+    leafletResizeTimer = null;
+    if (leafletMap === map && canvasEl.isConnected) {
+      try { map.invalidateSize(); } catch {}
+    }
+  }, 120);
 
   const disegnaExtra = () => {
     grpExtra.clearLayers();
@@ -431,6 +438,74 @@ function toggleGeofenceTour(s, onStatoChange) {
 }
 
 // ---------- 3. "Cartelletta digitale" di tavole e immagini zoomabili ----------
+const MEDIA_DB_NAME = 'guidapa_media_v1';
+const MEDIA_STORE = 'files';
+const mediaMemCache = new Map();
+
+function apriMediaDb() {
+  return new Promise((resolve, reject) => {
+    // Su apertura locale file:// (origine opaca) Chromium non completa indexedDB.open: usa fallback controllato
+    if (!('indexedDB' in window) || !location.protocol.startsWith('http')) {
+      reject(new Error('IndexedDB non disponibile su protocollo locale'));
+      return;
+    }
+    try {
+      const req = indexedDB.open(MEDIA_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const idb = req.result;
+        if (!idb.objectStoreNames.contains(MEDIA_STORE)) idb.createObjectStore(MEDIA_STORE);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error('Errore apertura IndexedDB'));
+      req.onblocked = () => reject(new Error('IndexedDB bloccato'));
+    } catch (e) {
+      reject(e);
+    }
+  });
+}
+
+async function idbSalvaMedia(mediaId, dataUrl) {
+  const idb = await apriMediaDb();
+  return new Promise((resolve, reject) => {
+    const tx = idb.transaction(MEDIA_STORE, 'readwrite');
+    tx.objectStore(MEDIA_STORE).put(dataUrl, mediaId);
+    tx.oncomplete = () => { mediaMemCache.set(mediaId, dataUrl); idb.close(); resolve(true); };
+    tx.onerror = () => { idb.close(); reject(tx.error || new Error('Errore salvataggio IndexedDB')); };
+  });
+}
+
+async function idbLeggiMedia(mediaId) {
+  if (mediaMemCache.has(mediaId)) return mediaMemCache.get(mediaId);
+  try {
+    const idb = await apriMediaDb();
+    return await new Promise(resolve => {
+      const tx = idb.transaction(MEDIA_STORE, 'readonly');
+      const req = tx.objectStore(MEDIA_STORE).get(mediaId);
+      req.onsuccess = () => {
+        if (req.result) mediaMemCache.set(mediaId, req.result);
+        idb.close();
+        resolve(req.result || '');
+      };
+      req.onerror = () => { idb.close(); resolve(''); };
+    });
+  } catch {
+    return '';
+  }
+}
+
+async function idbEliminaMedia(mediaId) {
+  mediaMemCache.delete(mediaId);
+  try {
+    const idb = await apriMediaDb();
+    await new Promise(resolve => {
+      const tx = idb.transaction(MEDIA_STORE, 'readwrite');
+      tx.objectStore(MEDIA_STORE).delete(mediaId);
+      tx.oncomplete = () => { idb.close(); resolve(); };
+      tx.onerror = () => { idb.close(); resolve(); };
+    });
+  } catch {}
+}
+
 function tavoleDelSito(idSito) {
   const st = sito(idSito);
   const pre = (typeof TAVOLE_SVG !== 'undefined' && TAVOLE_SVG[idSito]) ? TAVOLE_SVG[idSito].map(x => ({
@@ -439,11 +514,15 @@ function tavoleDelSito(idSito) {
     src: 'data:image/svg+xml;utf8,' + encodeURIComponent(x.svg),
     predefinita: true
   })) : [];
-  const extra = (st?.tavole || []).map((x, idx) => ({ ...x, customIdx: idx }));
+  const extra = (st?.tavole || []).map((x, idx) => ({
+    ...x,
+    src: x.src || (x.mediaId && mediaMemCache.get(x.mediaId)) || '',
+    customIdx: idx
+  }));
   return [...pre, ...extra];
 }
 
-function ridimensionaImmagineFile(file, maxLato = 1000) {
+function ridimensionaImmagineFile(file, maxLato = 900) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Errore lettura file'));
@@ -456,7 +535,7 @@ function ridimensionaImmagineFile(file, maxLato = 1000) {
         const cv = document.createElement('canvas');
         cv.width = w; cv.height = h;
         cv.getContext('2d').drawImage(img, 0, 0, w, h);
-        resolve(cv.toDataURL('image/jpeg', 0.78));
+        resolve(cv.toDataURL('image/jpeg', 0.75));
       };
       img.src = reader.result;
     };
@@ -515,13 +594,21 @@ function apriCartelletta(idSito) {
         </form>
       </details>`;
 
+    if (cur && cur.mediaId && !cur.src) {
+      idbLeggiMedia(cur.mediaId).then(dataUrl => {
+        const imgEl = $('#galImg', dlg);
+        if (imgEl && dataUrl) imgEl.src = dataUrl;
+      });
+    }
+
     $('#galClose', dlg).onclick = () => dlg.close();
     $('#galPrev', dlg) && ($('#galPrev', dlg).onclick = () => { idx--; zoom = 1; draw(); });
     $('#galNext', dlg) && ($('#galNext', dlg).onclick = () => { idx++; zoom = 1; draw(); });
     $$('[data-zoom]', dlg).forEach(b => b.onclick = () => { zoom = Number(b.dataset.zoom); draw(); });
     $('#galDel', dlg)?.addEventListener('click', () => {
       if (!confirm('Rimuovere questa immagine dalla cartelletta?')) return;
-      st.tavole.splice(cur.customIdx, 1);
+      const rimosso = st.tavole.splice(cur.customIdx, 1)[0];
+      if (rimosso?.mediaId) idbEliminaMedia(rimosso.mediaId);
       save();
       idx = Math.max(0, idx - 1);
       draw();
@@ -530,14 +617,41 @@ function apriCartelletta(idSito) {
       e.preventDefault();
       const o = formData(e.target);
       const file = $('#galFile', dlg).files?.[0];
-      let src = safeUrl(o.url);
+      let urlEsterno = safeUrl(o.url);
+      let mediaId = '';
+      let inlineSrc = '';
+
       if (file) {
-        try { src = await ridimensionaImmagineFile(file); } catch (err) { alert(err.message); return; }
+        try {
+          const dataUrl = await ridimensionaImmagineFile(file);
+          mediaId = 'img_' + uid();
+          try {
+            await idbSalvaMedia(mediaId, dataUrl);
+          } catch {
+            mediaId = '';
+            inlineSrc = dataUrl;
+          }
+        } catch (err) {
+          alert(err.message);
+          return;
+        }
+      } else if (urlEsterno) {
+        inlineSrc = urlEsterno;
       }
-      if (!src) { alert('Carica un file immagine oppure inserisci un indirizzo URL valido.'); return; }
+
+      if (!mediaId && !inlineSrc) { alert('Carica un file immagine oppure inserisci un indirizzo URL valido.'); return; }
       st.tavole ??= [];
-      st.tavole.push({ titolo: o.titolo.trim(), didascalia: o.didascalia.trim(), src });
-      save();
+      st.tavole.push({
+        titolo: o.titolo.trim(),
+        didascalia: o.didascalia.trim(),
+        ...(mediaId ? { mediaId } : { src: inlineSrc })
+      });
+      if (save() === false) {
+        st.tavole.pop();
+        if (mediaId) idbEliminaMedia(mediaId);
+        alert('Spazio di archiviazione locale esaurito: impossibile salvare la nuova immagine.');
+        return;
+      }
       idx = tavoleDelSito(idSito).length - 1;
       zoom = 1;
       toast('🖼️ Immagine aggiunta alla cartelletta!');

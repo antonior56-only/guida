@@ -31,14 +31,28 @@ function migrate(d) {
       s.coperto = true;
     }
   });
-  if ((d.versione || 1) < 2) {
+  if ((d.versione || 1) < 7) {
+    // Separa il vecchio "Oratori del Serpotta (Santa Cita / San Lorenzo)" aggiornando Santa Cita se non rinominata manualmente
+    const sc = d.siti.find(x => x.id === 'santacita');
+    const defSc = defById['santacita'];
+    if (sc && defSc && sc.nome === 'Oratori del Serpotta (Santa Cita / San Lorenzo)') {
+      sc.nome = defSc.nome;
+      sc.durata = defSc.durata;
+      sc.note = defSc.note;
+    }
+    // Aggiunge tutte le nuove tappe di Palermo e Cefalù senza toccare prezzi/note personalizzati sui siti già presenti
     DEFAULT_DB.siti.forEach(def => {
       if (!d.siti.some(x => x.id === def.id)) d.siti.push(structuredClone(def));
     });
   }
   d.pacchetti ??= [];
   d.pois ??= structuredClone(DEFAULT_POIS);
-  d.versione = 6;
+  if ((d.versione || 1) < 7) {
+    DEFAULT_POIS.forEach(defP => {
+      if (!d.pois.some(x => x.id === defP.id)) d.pois.push(structuredClone(defP));
+    });
+  }
+  d.versione = 7;
   d.profilo = { ...structuredClone(DEFAULT_DB.profilo), ...(d.profilo || {}) };
   d.profilo.tariffe = { ...DEFAULT_DB.profilo.tariffe, ...(d.profilo.tariffe || {}) };
   d.seq ??= 1;
@@ -1245,7 +1259,7 @@ function vImpostazioni() {
       <button class="btn" type="button" id="btnForceUpdate">🔄 Aggiorna versione app</button>
       <button class="btn danger" id="btnReset">Cancella tutti i dati</button>
     </div>
-    <p class="muted small">Versione app: <b>v16</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
+    <p class="muted small">Versione app: <b>v17</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
   </section>`;
 
   $('#fProf').addEventListener('submit', e => {

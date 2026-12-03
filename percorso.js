@@ -61,6 +61,8 @@ function risolviPuntoIncontro(s) {
     [/des palmes/, 'Grand Hotel et Des Palmes'],
     [/villa igiea/, 'Grand Hotel Villa Igiea'],
     [/foro italico|piazza marina/, 'Piazza Marina / Foro Italico (parcheggio bus)'],
+    [/san domenico/, 'Piazza San Domenico (Via Roma)'],
+    [/albero falcone|notarbartolo/, 'Albero Falcone (Via Notarbartolo 23)'],
     [/stazione.*cefal|cefal.*stazione/, 'Cefalù – Stazione Ferroviaria'],
     [/lungomare.*cefal|giardina/, 'Cefalù – Lungomare Giardina (parcheggio bus)'],
     [/piazza garibaldi/, 'Cefalù – Piazza Garibaldi']
@@ -386,6 +388,13 @@ function avvisiDataCritica(dataISO, tappeIds = []) {
   // 5. Maratona di Palermo (terza domenica di novembre)
   if (m === 11 && dow === 0 && day >= 15 && day <= 21 && (!zone.size || zone.has('Palermo'))) {
     av.push('🏃 <b>Terza domenica di novembre (Maratona di Palermo)</b>: al mattino via Libertà, Politeama, Massimo, centro storico e Foro Italico chiusi al transito dei bus turistici!');
+  }
+  // 5b. Anniversari civili (23 maggio Capaci / 19 luglio Via D'Amelio) e Festa di Gibilmanna (1ª dom settembre)
+  if ((mmdd === '05-23' || mmdd === '07-19') && (!zone.size || zone.has('Palermo'))) {
+    av.push(`⚖️ <b>${mmdd === '05-23' ? '23 maggio – Giornata della Legalità (Anniversario Capaci)' : '19 luglio – Anniversario Via D\'Amelio'}</b>: cortei, delegazioni scolastiche e possibili chiusure/presidi in zona Albero Falcone, Via D\'Amelio, Kalsa e Corso V. Emanuele.`);
+  }
+  if (m === 9 && dow === 0 && day <= 7 && (!zone.size || zone.has('Cefalù'))) {
+    av.push('🙏 <b>Prima domenica di settembre – Festa della Madonna di Gibilmanna</b>: intenso afflusso di pellegrini e regolamentazione traffico bus lungo la salita per Gibilmanna.');
   }
   // 6. Altre festività nazionali infrasettimanali
   if (dow !== 0 && FESTIVI_FISSI[mmdd] && mmdd !== '07-15') {

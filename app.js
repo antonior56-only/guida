@@ -246,19 +246,26 @@ function formData(form) {
   return o;
 }
 
-function card(s) {
+function card(s, { azioni = false } = {}) {
   const ag = agenzia(s.agenziaId);
   const c = conflitti(s);
   const titolo = s.titolo || percorsoTesto(s) || 'Itinerario da definire';
   const stCls = esc(s.stato || 'nuova');
-  return `<a class="card st-${stCls}" href="#/servizio/${esc(s.id)}">
+  const body = `
     <div class="card-h"><strong>${fmtData(s.data)} · ${esc(s.ora)}–${oraFine(s)}</strong><span class="badge b-${stCls}">${s.isPenale ? `⚖️ Penale ${numOr(s.penalePct, 50)}% · ` : ''}${esc(statoLabel(s.stato))}</span></div>
     <div>${esc(ag?.nome || '— agenzia non indicata')} · ${s.pax || '?'} pax · ${esc(s.lingua || '')}${s.whispers && s.whispers !== 'nessuno' ? ' · 🎧' : ''}</div>
     <div class="muted">${esc(titolo)}</div>
-    ${c.length ? `<div class="warn">⚠️ Si sovrappone a ${c.length} altro/i servizio/i</div>` : ''}
-  </a>`;
+    ${c.length ? `<div class="warn">⚠️ Si sovrappone a ${c.length} altro/i servizio/i</div>` : ''}`;
+  if (!azioni) return `<a class="card st-${stCls}" href="#/servizio/${esc(s.id)}">${body}</a>`;
+  return `<div class="card st-${stCls}">
+    <a href="#/servizio/${esc(s.id)}" style="text-decoration:none;color:inherit;display:flex;flex-direction:column;gap:5px">${body}</a>
+    <div class="row wrap" style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--line)">
+      <a class="btn small" href="#/servizio/${esc(s.id)}">✏️ Modifica</a>
+      <button type="button" class="btn small danger" data-del-serv="${esc(s.id)}">🗑 Elimina</button>
+    </div>
+  </div>`;
 }
-const lista = (arr, vuoto = 'Nessun servizio') => arr.length ? `<div class="cards">${arr.map(card).join('')}</div>` : `<p class="muted">${vuoto}</p>`;
+const lista = (arr, vuoto = 'Nessun servizio', opts = {}) => arr.length ? `<div class="cards">${arr.map(s => card(s, opts)).join('')}</div>` : `<p class="muted">${vuoto}</p>`;
 
 // ---------- Router ----------
 let filtroAgenziaPendente = null;
@@ -375,11 +382,10 @@ function vRichieste(filtro) {
     </div>
     <div id="out"></div>`;
   const out = $('#out');
-  // Per stati "amministrativi" mostra di default anche i passati
-  if (['svolta', 'fatturata', 'pagata', 'annullata'].includes(f)) $('#fPassati').checked = true;
+  // Mostra di default anche le richieste passate per poterle modificare o eliminare rapidamente
+  $('#fPassati').checked = true;
   if (filtroAgenziaPendente && db.agenzie.some(a => a.id === filtroAgenziaPendente)) {
     $('#fAg').value = filtroAgenziaPendente;
-    $('#fPassati').checked = true;
   }
   filtroAgenziaPendente = null;
   const draw = () => {
@@ -391,7 +397,17 @@ function vRichieste(filtro) {
     if (q) arr = arr.filter(s => [agenzia(s.agenziaId)?.nome, s.puntoIncontro, s.rifAgenzia, s.note, s.titolo, s.contatto, s.testoOriginale, percorsoTesto(s)].join(' ').toLowerCase().includes(q));
     arr.sort(ordinaPerData);
     if (passati) arr.reverse();
-    out.innerHTML = lista(arr, 'Nessuna richiesta con questi filtri');
+    out.innerHTML = lista(arr, 'Nessuna richiesta con questi filtri', { azioni: true });
+    $$('[data-del-serv]', out).forEach(btn => btn.addEventListener('click', () => {
+      const idDel = btn.dataset.delServ;
+      const sv = db.servizi.find(x => x.id === idDel);
+      if (!sv) return;
+      if (!confirm(`Eliminare definitivamente il servizio del ${fmtData(sv.data)} (${agenzia(sv.agenziaId)?.nome || sv.titolo || 'senza agenzia'})?`)) return;
+      db.servizi = db.servizi.filter(x => x.id !== idDel);
+      if (save() === false) return;
+      toast('Servizio eliminato');
+      vRichieste(f);
+    }));
   };
   $('#q').oninput = draw;
   $('#fAg').onchange = draw;

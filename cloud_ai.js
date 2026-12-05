@@ -65,7 +65,7 @@ function aggiornaBadgeCloud(statoExtra) {
 async function jsonbinFetch(path, method = 'GET', bodyObj = null, extraHeaders = {}) {
   const key = secrets.jsonbinKey.trim();
   if (!key) throw new Error('Inserisci prima la API Key di JSONBin.io');
-  const makeReq = headerName => fetch('https://api.jsonbin.io/v3' + path, {
+  const makeReq = headerName => fetchConTimeout('https://api.jsonbin.io/v3' + path, {
     method,
     headers: {
       ...(bodyObj ? { 'Content-Type': 'application/json' } : {}),
@@ -73,7 +73,7 @@ async function jsonbinFetch(path, method = 'GET', bodyObj = null, extraHeaders =
       ...extraHeaders
     },
     body: bodyObj ? JSON.stringify(bodyObj) : undefined
-  });
+  }, 10000);
   let res = await makeReq('X-Master-Key');
   // Se l'utente ha incollato una Access Key anziché la Master Key, riprova automaticamente con X-Access-Key
   if (res.status === 401 || res.status === 403) {
@@ -150,7 +150,7 @@ async function jsonbinPull({ auto = false } = {}) {
       const locTime = db.updatedAt || '';
       if (secrets.dirty && remTime && locTime && remTime > locTime) {
         if (confirm(`Sul cloud (JSONBin) c'è una versione più recente (${new Date(remTime).toLocaleString('it-IT')}), ma hai modifiche locali non inviate.\n\nPremi OK per scaricare i dati dal Cloud, oppure Annulla per inviare al Cloud i dati di questo dispositivo.`)) {
-          applicaDbRemoto(rem);
+          applicaDbRemoto(rem, { auto: true });
           toast('☁️ Dati aggiornati dal cloud');
         } else {
           await jsonbinPush({ silent: true });
@@ -158,8 +158,8 @@ async function jsonbinPull({ auto = false } = {}) {
       } else if (secrets.dirty) {
         await jsonbinPush({ silent: true });
       } else if (remTime && (!locTime || remTime > locTime)) {
-        applicaDbRemoto(rem);
-        toast('☁️ Dati aggiornati dal cloud');
+        applicaDbRemoto(rem, { auto: true });
+        if (!window._formSporco) toast('☁️ Dati aggiornati dal cloud');
       } else {
         secrets.lastSyncAt = new Date().toISOString();
         saveSecrets();
@@ -182,12 +182,16 @@ async function jsonbinPull({ auto = false } = {}) {
   }
 }
 
-function applicaDbRemoto(rem) {
+function applicaDbRemoto(rem, { auto = false } = {}) {
   db = migrate(rem);
-  localStorage.setItem(LS_KEY, JSON.stringify(db));
+  if (save({ skipCloud: true }) === false) return;
   secrets.dirty = false;
   secrets.lastSyncAt = new Date().toISOString();
   saveSecrets();
+  if (auto && window._formSporco) {
+    toast('☁️ Dati aggiornati dal cloud (salva o chiudi la scheda per vedere gli aggiornamenti)');
+    return;
+  }
   render();
 }
 
@@ -396,7 +400,7 @@ function punteggioModelloGemini(id, escludi = '') {
 async function caricaModelliGemini(apiKeyOverride = '') {
   const key = (apiKeyOverride || secrets.geminiKey || '').trim();
   if (!key) throw new Error('Inserisci prima la API Key di Google Gemini');
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
+  const res = await fetchConTimeout(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`, {}, 10000);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data?.error?.message || `Errore caricamento modelli (${res.status})`);
   const esclusi = /-(tts|image|embedding|audio|vision|robotics|computer-use|aqa|veo|imagen)/i;
@@ -429,7 +433,7 @@ async function chiamaGemini(promptUtente) {
 
   const inviaConModello = async mod => {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mod)}:generateContent?key=${encodeURIComponent(key)}`;
-    const res = await fetch(url, {
+    const res = await fetchConTimeout(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -437,7 +441,7 @@ async function chiamaGemini(promptUtente) {
         contents: [{ role: 'user', parts: [{ text: promptUtente }] }],
         generationConfig: { temperature: 0.65, maxOutputTokens: 8192 }
       })
-    });
+    }, 25000);
     const data = await res.json().catch(() => ({}));
     return { res, data };
   };

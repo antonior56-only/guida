@@ -19,11 +19,17 @@ const POI_CATS = {
 const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 function urlAppleMaps(lat, lng, query = '') {
-  if (lat != null && lng != null) return `https://maps.apple.com/?daddr=${lat},${lng}&dirflg=w`;
+  const la = Number(lat), lo = Number(lng);
+  if (lat !== '' && lat != null && lng !== '' && lng != null && Number.isFinite(la) && Number.isFinite(lo)) {
+    return `https://maps.apple.com/?daddr=${la},${lo}&dirflg=w`;
+  }
   return `https://maps.apple.com/?q=${encodeURIComponent(query)}`;
 }
 function urlGoogleMapsPunto(lat, lng, query = '') {
-  if (lat != null && lng != null) return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=walking`;
+  const la = Number(lat), lo = Number(lng);
+  if (lat !== '' && lat != null && lng !== '' && lng != null && Number.isFinite(la) && Number.isFinite(lo)) {
+    return `https://www.google.com/maps/dir/?api=1&destination=${la},${lo}&travelmode=walking`;
+  }
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }
 function urlMappaSmart(lat, lng, query = '') {
@@ -79,7 +85,7 @@ async function fetchOsrmTratto(mode, pts) {
 
   for (const url of endpoints) {
     try {
-      const r = await fetch(url);
+      const r = await (typeof fetchConTimeout === 'function' ? fetchConTimeout(url, {}, 8000) : fetch(url));
       if (!r || !r.ok) continue;
       const j = await r.json();
       const rt = j?.routes?.[0];
@@ -419,12 +425,18 @@ function valutaGeofencePosizione(s, lat, lng) {
   }
 }
 
-function toggleGeofenceTour(s, onStatoChange) {
+function fermaGeofenceTour(silenzioso = false) {
   if (gpsWatchId != null) {
     navigator.geolocation?.clearWatch(gpsWatchId);
     gpsWatchId = null;
+    if (!silenzioso) toast('📡 Rilevamento GPS continuo disattivato');
+  }
+}
+
+function toggleGeofenceTour(s, onStatoChange) {
+  if (gpsWatchId != null) {
+    fermaGeofenceTour(false);
     onStatoChange?.(false);
-    toast('📡 Rilevamento GPS continuo disattivato');
     return;
   }
   if (!navigator.geolocation) { toast('GPS non supportato dal browser'); return; }
@@ -504,6 +516,38 @@ async function idbEliminaMedia(mediaId) {
       tx.onerror = () => { idb.close(); resolve(); };
     });
   } catch {}
+}
+
+async function idbEsportaTuttiMedia() {
+  const out = {};
+  try {
+    const idb = await apriMediaDb();
+    await new Promise(resolve => {
+      const tx = idb.transaction(MEDIA_STORE, 'readonly');
+      const req = tx.objectStore(MEDIA_STORE).openCursor();
+      req.onsuccess = e => {
+        const cur = e.target.result;
+        if (cur) { out[cur.key] = cur.value; cur.continue(); }
+        else { idb.close(); resolve(); }
+      };
+      req.onerror = () => { idb.close(); resolve(); };
+    });
+  } catch {}
+  return out;
+}
+
+async function idbImportaTuttiMedia(mediaObj) {
+  const nonSalvati = [];
+  if (!mediaObj || typeof mediaObj !== 'object') return nonSalvati;
+  for (const [k, v] of Object.entries(mediaObj)) {
+    if (typeof v !== 'string') continue;
+    try {
+      await idbSalvaMedia(k, v);
+    } catch {
+      nonSalvati.push(k);
+    }
+  }
+  return nonSalvati;
 }
 
 function tavoleDelSito(idSito) {
@@ -917,10 +961,10 @@ function vOspiti(encoded) {
         <h3>📍 ${esc(LBL.meet)}${m[1] ? ` · ${esc(LBL.at)} <b>${esc(m[1])}</b>` : ''}</h3>
         <p class="big-t" style="margin:4px 0 10px">${esc(m[0] || 'GPS Pin')}</p>
         <div class="row wrap">
-          <a class="btn primary" target="_blank" rel="noopener" href="${urlMappaSmart(m[2], m[3], mQuery)}">🧭 ${esc(LBL.dir)} (${isIOS() ? 'Apple Maps' : 'Google Maps'})</a>
+          <a class="btn primary" target="_blank" rel="noopener" href="${esc(urlMappaSmart(m[2], m[3], mQuery))}">🧭 ${esc(LBL.dir)} (${isIOS() ? 'Apple Maps' : 'Google Maps'})</a>
           ${isIOS()
-            ? `<a class="btn" target="_blank" rel="noopener" href="${urlGoogleMapsPunto(m[2], m[3], mQuery)}">🗺️ Google Maps</a>`
-            : `<a class="btn" target="_blank" rel="noopener" href="${urlAppleMaps(m[2], m[3], mQuery)}">🍏 Apple Maps</a>`}
+            ? `<a class="btn" target="_blank" rel="noopener" href="${esc(urlGoogleMapsPunto(m[2], m[3], mQuery))}">🗺️ Google Maps</a>`
+            : `<a class="btn" target="_blank" rel="noopener" href="${esc(urlAppleMaps(m[2], m[3], mQuery))}">🍏 Apple Maps</a>`}
         </div>
       </section>` : ''}
 
@@ -930,7 +974,7 @@ function vOspiti(encoded) {
           ${tappe.map((t, idx) => `<li class="tp">
             <div class="row between">
               <div><b>${idx + 1}. ${esc(t.nome)}</b>${t.zona ? ` <span class="small muted">(${esc(t.zona)})</span>` : ''}</div>
-              <a class="btn small" target="_blank" rel="noopener" href="${urlMappaSmart(t.lat, t.lng, t.nome + ', ' + (t.zona || 'Sicilia'))}">🧭 ${esc(LBL.dir)}</a>
+              <a class="btn small" target="_blank" rel="noopener" href="${esc(urlMappaSmart(t.lat, t.lng, t.nome + ', ' + (t.zona || 'Sicilia')))}">🧭 ${esc(LBL.dir)}</a>
             </div>
           </li>`).join('')}
         </ol>

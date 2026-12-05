@@ -58,7 +58,7 @@ function migrate(d) {
   d.seq ??= 1;
   return d;
 }
-function save() {
+function save({ skipCloud = false } = {}) {
   db.updatedAt = new Date().toISOString();
   try {
     localStorage.setItem(LS_KEY, JSON.stringify(db));
@@ -67,7 +67,7 @@ function save() {
     toast('⚠️ Memoria locale piena (QuotaExceeded): esporta un backup o rimuovi dati pesanti');
     return false;
   }
-  if (typeof pianificaCloudSync === 'function') pianificaCloudSync();
+  if (!skipCloud && typeof pianificaCloudSync === 'function') pianificaCloudSync();
   return true;
 }
 
@@ -78,11 +78,42 @@ const app = $('#app');
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const num = v => Number(String(v ?? '').replace(',', '.')) || 0;
+const numOr = (v, def) => {
+  if (v === '' || v == null) return def;
+  const n = Number(String(v).replace(',', '.'));
+  return Number.isFinite(n) ? n : def;
+};
 const eur = n => num(n).toLocaleString('it-IT', { style: 'currency', currency: 'EUR' });
 const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 const oggiISO = () => iso(new Date());
-const addDays = (isoDate, n) => { const d = new Date(isoDate + 'T00:00'); d.setDate(d.getDate() + n); return iso(d); };
-const fmtData = d => d ? new Date(d + 'T00:00').toLocaleDateString('it-IT', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' }) : '';
+const isRealDateISO = v => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v || ''))) return false;
+  const d = new Date(v + 'T00:00');
+  return !Number.isNaN(d.getTime()) && iso(d) === v;
+};
+const normOraISO = v => {
+  const m = String(v || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return '';
+  const hh = Number(m[1]), mm = Number(m[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return '';
+  return String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
+};
+async function fetchConTimeout(url, opts = {}, ms = 10000) {
+  if (typeof AbortController === 'undefined' || opts.signal) return fetch(url, opts);
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await fetch(url, { ...opts, signal: ctrl.signal });
+  } finally {
+    clearTimeout(t);
+  }
+}
+const addDays = (isoDate, n) => { const d = new Date(isoDate + 'T00:00'); if (Number.isNaN(d.getTime())) return ''; d.setDate(d.getDate() + n); return iso(d); };
+const fmtData = d => {
+  if (!d) return '';
+  const dt = new Date(d + 'T00:00');
+  return Number.isNaN(dt.getTime()) ? String(d) : dt.toLocaleDateString('it-IT', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+};
 const GIORNI = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
 
 const STATI = [
@@ -123,15 +154,27 @@ const minuti = hhmm => { const [h, m] = (hhmm || '09:00').split(':').map(Number)
 const intervallo = s => { const a = minuti(s.ora); return [a, a + durataOre(s) * 60]; };
 const oraFine = s => { const e = intervallo(s)[1]; return String(Math.floor(e / 60) % 24).padStart(2, '0') + ':' + String(e % 60).padStart(2, '0'); };
 const attivo = s => s.stato !== 'annullata';
+const validoContabile = s => attivo(s) || Boolean(s.isPenale && numOr(s.penalePct, 50) > 0);
 const occupaAgenda = s => attivo(s) && !s.isPenale; // una cancellazione con penale si fattura ma libera lo slot in agenda
+
+function intervalloAssolutoMin(s) {
+  if (!s?.data) return null;
+  const base = Date.parse(s.data + 'T00:00');
+  if (Number.isNaN(base)) return null;
+  const baseMin = Math.round(base / 60000);
+  const [a, b] = intervallo(s);
+  return [baseMin + a, baseMin + b];
+}
 
 function conflitti(s) {
   if (!occupaAgenda(s) || !s.data) return [];
-  const [a1, b1] = intervallo(s);
-  return db.servizi.filter(o => o.id !== s.id && occupaAgenda(o) && o.data === s.data && (() => {
-    const [a2, b2] = intervallo(o);
-    return a1 < b2 && a2 < b1;
-  })());
+  const r1 = intervalloAssolutoMin(s);
+  if (!r1) return [];
+  return db.servizi.filter(o => {
+    if (o.id === s.id || !occupaAgenda(o) || !o.data) return false;
+    const r2 = intervalloAssolutoMin(o);
+    return Boolean(r2 && r1[0] < r2[1] && r2[0] < r1[1]);
+  });
 }
 
 function avvisiSiti(s) {
@@ -158,7 +201,7 @@ function calcola(s) {
   const lingua = s.suppLingua ? num(t.lingua) : 0;
   const festivo = s.festivo ? (base + extra + lingua) * num(t.festivoPct) / 100 : 0;
   const guidaPiena = base + extra + lingua + festivo;
-  const pctPenale = s.isPenale ? (num(s.penalePct) || 50) : 100;
+  const pctPenale = s.isPenale ? numOr(s.penalePct, 50) : 100;
   const guida = s.isPenale ? guidaPiena * pctPenale / 100 : guidaPiena;
   const whispers = !s.isPenale && s.whispersInclusi ? num(s.whispersCosto) : 0;
   const ingressiPP = (s.tappe || []).reduce((a, id) => a + num(sito(id)?.costo), 0);
@@ -166,25 +209,30 @@ function calcola(s) {
   const calcolato = guida + whispers + ingressi;
   const imponibile = haPrezzoManuale(s) ? num(s.prezzoManuale) : calcolato;
   const regime = p.regimeFiscale || 'forfettario';
-  const iva = regime === 'ordinario' ? imponibile * (num(p.ivaPct) || 22) / 100 : 0;
+  const ivaPct = numOr(p.ivaPct, 22);
+  const ritenutaPct = numOr(p.ritenutaPct, 20);
+  const iva = regime === 'ordinario' ? imponibile * ivaPct / 100 : 0;
   const bollo = regime !== 'ordinario' && p.bolloCliente && imponibile > 77.47 ? 2 : 0;
   const totale = imponibile + iva + bollo;
-  const ritenuta = regime === 'ritenuta' ? imponibile * (num(p.ritenutaPct) || 20) / 100 : 0;
+  const ivaListino = regime === 'ordinario' ? calcolato * ivaPct / 100 : 0;
+  const bolloListino = regime !== 'ordinario' && p.bolloCliente && calcolato > 77.47 ? 2 : 0;
+  const totaleListino = calcolato + ivaListino + bolloListino;
+  const ritenuta = regime === 'ritenuta' ? imponibile * ritenutaPct / 100 : 0;
   const netto = totale - ritenuta;
-  return { t, base, extra, lingua, festivo, guidaPiena, pctPenale, guida, whispers, ingressiPP, ingressi, calcolato, imponibile, regime, iva, bollo, ritenuta, netto, totale };
+  return { t, base, extra, lingua, festivo, guidaPiena, pctPenale, guida, whispers, ingressiPP, ingressi, calcolato, imponibile, regime, ivaPct, ritenutaPct, iva, bollo, ritenuta, netto, totale, totaleListino };
 }
 
 function durataTappe(s) { return (s.tappe || []).reduce((a, id) => a + num(sito(id)?.durata), 0); }
 function percorsoTesto(s) { return (s.tappe || []).map(id => sito(id)?.nome).filter(Boolean).join(' → '); }
 
 function scadenzaPagamento(s) {
-  if (!s.dataFattura) return '';
+  if (!s.dataFattura || !isRealDateISO(s.dataFattura)) return '';
   const ag = agenzia(s.agenziaId);
-  const gg = num(ag?.giorniPagamento) || num(db.profilo.giorniPagamento) || 30;
+  const gg = numOr(ag?.giorniPagamento, numOr(db.profilo.giorniPagamento, 30));
   return addDays(s.dataFattura, gg);
 }
 
-const ordinaPerData = (a, b) => (a.data + a.ora).localeCompare(b.data + b.ora);
+const ordinaPerData = (a, b) => `${a?.data || ''} ${a?.ora || ''}`.localeCompare(`${b?.data || ''} ${b?.ora || ''}`);
 
 // ---------- Componenti form ----------
 const field = (label, html, cls = '') => `<label class="f ${cls}"><span>${label}</span>${html}</label>`;
@@ -202,8 +250,9 @@ function card(s) {
   const ag = agenzia(s.agenziaId);
   const c = conflitti(s);
   const titolo = s.titolo || percorsoTesto(s) || 'Itinerario da definire';
-  return `<a class="card st-${s.stato}" href="#/servizio/${s.id}">
-    <div class="card-h"><strong>${fmtData(s.data)} · ${esc(s.ora)}–${oraFine(s)}</strong><span class="badge b-${s.stato}">${s.isPenale ? `⚖️ Penale ${num(s.penalePct) || 50}% · ` : ''}${statoLabel(s.stato)}</span></div>
+  const stCls = esc(s.stato || 'nuova');
+  return `<a class="card st-${stCls}" href="#/servizio/${esc(s.id)}">
+    <div class="card-h"><strong>${fmtData(s.data)} · ${esc(s.ora)}–${oraFine(s)}</strong><span class="badge b-${stCls}">${s.isPenale ? `⚖️ Penale ${numOr(s.penalePct, 50)}% · ` : ''}${esc(statoLabel(s.stato))}</span></div>
     <div>${esc(ag?.nome || '— agenzia non indicata')} · ${s.pax || '?'} pax · ${esc(s.lingua || '')}${s.whispers && s.whispers !== 'nessuno' ? ' · 🎧' : ''}</div>
     <div class="muted">${esc(titolo)}</div>
     ${c.length ? `<div class="warn">⚠️ Si sovrappone a ${c.length} altro/i servizio/i</div>` : ''}
@@ -212,6 +261,7 @@ function card(s) {
 const lista = (arr, vuoto = 'Nessun servizio') => arr.length ? `<div class="cards">${arr.map(card).join('')}</div>` : `<p class="muted">${vuoto}</p>`;
 
 // ---------- Router ----------
+let filtroAgenziaPendente = null;
 const routes = {
   dashboard: vDashboard, richieste: vRichieste, agenda: vAgenda, agenzie: vAgenzie,
   siti: vSiti, impostazioni: vImpostazioni, servizio: vServizio, preventivo: vPreventivo,
@@ -220,13 +270,23 @@ const routes = {
   ospiti: p => vOspiti(p) // definita in tourforge_plus.js (vista sola lettura per i turisti via QR)
 };
 function render() {
-  const [r, p] = (location.hash.slice(2) || 'dashboard').split('/');
+  const raw = location.hash.slice(2) || 'dashboard';
+  const slashIdx = raw.indexOf('/');
+  const r = slashIdx >= 0 ? raw.slice(0, slashIdx) : raw;
+  const pRaw = slashIdx >= 0 ? raw.slice(slashIdx + 1) : undefined;
+  let p = pRaw;
+  if (pRaw !== undefined) {
+    try { p = decodeURIComponent(pRaw); } catch { p = pRaw; }
+  }
   const route = routes[r] ? r : 'dashboard';
+  if (typeof fermaDettaturaAttiva === 'function') fermaDettaturaAttiva();
+  window._formSporco = false;
+  if (route !== 'tour' && typeof fermaGeofenceTour === 'function') fermaGeofenceTour(true);
   if (route !== 'ospiti') document.body.classList.remove('guest-mode');
   $$('.tabs a').forEach(a => a.classList.toggle('active', a.dataset.route === route || (route === 'servizio' && a.dataset.route === 'richieste')));
   try { $('.tabs a.active')?.scrollIntoView({ inline: 'center', block: 'nearest' }); } catch {}
   window.scrollTo(0, 0);
-  routes[route](p ? decodeURIComponent(p) : undefined);
+  routes[route](p);
 }
 window.addEventListener('hashchange', render);
 
@@ -234,13 +294,14 @@ window.addEventListener('hashchange', render);
 function vDashboard() {
   const oggi = oggiISO(), domani = addDays(oggi, 1), settimana = addDays(oggi, 7);
   const att = db.servizi.filter(attivo).sort(ordinaPerData);
+  const contabili = db.servizi.filter(validoContabile).sort(ordinaPerData);
   const diOggi = att.filter(s => s.data === oggi && ['confermata', 'preventivata', 'nuova'].includes(s.stato));
   const diDomani = att.filter(s => s.data === domani && ['confermata', 'preventivata', 'nuova'].includes(s.stato));
   const prossimi = att.filter(s => s.data > domani && s.data <= settimana && s.stato === 'confermata');
   const daPrev = att.filter(s => s.stato === 'nuova');
   const inAttesa = att.filter(s => s.stato === 'preventivata');
-  const daFatt = att.filter(s => s.stato === 'svolta' || (s.stato === 'confermata' && s.data < oggi));
-  const daIncassare = att.filter(s => s.stato === 'fatturata');
+  const daFatt = contabili.filter(s => s.stato === 'svolta' || (s.stato === 'confermata' && s.data < oggi));
+  const daIncassare = contabili.filter(s => s.stato === 'fatturata');
   const totIncassare = daIncassare.reduce((a, s) => a + calcola(s).totale, 0);
   const scaduti = daIncassare.filter(s => scadenzaPagamento(s) && scadenzaPagamento(s) < oggi);
   const conConflitti = att.filter(s => s.data >= oggi && conflitti(s).length);
@@ -305,7 +366,7 @@ function vRichieste(filtro) {
     <div class="panel">
       <div class="row wrap filter-bar">
         <input id="q" type="search" placeholder="Cerca agenzia, luogo, riferimento, note…" class="grow">
-        <select id="fAg" class="sel-auto"><option value="">Tutte le agenzie</option>${db.agenzie.map(a => `<option value="${a.id}">${esc(a.nome)}</option>`).join('')}</select>
+        <select id="fAg" class="sel-auto"><option value="">Tutte le agenzie</option>${db.agenzie.map(a => `<option value="${esc(a.id)}">${esc(a.nome)}</option>`).join('')}</select>
         <label class="chk"><input type="checkbox" id="fPassati"> mostra passati</label>
       </div>
       <div class="chips">
@@ -316,6 +377,11 @@ function vRichieste(filtro) {
   const out = $('#out');
   // Per stati "amministrativi" mostra di default anche i passati
   if (['svolta', 'fatturata', 'pagata', 'annullata'].includes(f)) $('#fPassati').checked = true;
+  if (filtroAgenziaPendente && db.agenzie.some(a => a.id === filtroAgenziaPendente)) {
+    $('#fAg').value = filtroAgenziaPendente;
+    $('#fPassati').checked = true;
+  }
+  filtroAgenziaPendente = null;
   const draw = () => {
     const q = $('#q').value.toLowerCase().trim();
     const ag = $('#fAg').value;
@@ -529,11 +595,11 @@ function vServizio(id) {
       ${cur.isPenale ? `<tr><td>Riduzione penale (${c.pctPenale}%)</td><td>${eur(c.guida - c.guidaPiena)}</td></tr>` : ''}
       ${c.whispers ? `<tr><td>Radioguide (whispers)</td><td>${eur(c.whispers)}</td></tr>` : ''}
       ${cur.ingressiInclusi && !cur.isPenale ? `<tr><td>Ingressi (${eur(c.ingressiPP)} × ${cur.pax || 0} pax)</td><td>${eur(c.ingressi)}</td></tr>` : ''}
-      ${c.iva ? `<tr><td>IVA (${db.profilo.ivaPct || 22}%)</td><td>${eur(c.iva)}</td></tr>` : ''}
+      ${c.iva ? `<tr><td>IVA (${c.ivaPct}%)</td><td>${eur(c.iva)}</td></tr>` : ''}
       ${c.bollo ? `<tr><td>Marca da bollo virtuale</td><td>${eur(c.bollo)}</td></tr>` : ''}
       <tr class="big"><td>Totale${haPrezzoManuale(cur) ? ' (concordato)' : ''}</td><td>${eur(c.totale)}</td></tr>
-      ${c.ritenuta ? `<tr class="muted"><td>Ritenuta d'acconto (−${db.profilo.ritenutaPct || 20}%) · Netto</td><td>${eur(c.netto)}</td></tr>` : ''}
-      ${haPrezzoManuale(cur) ? `<tr class="muted"><td>Calcolato da listino</td><td>${eur(c.calcolato + c.iva + c.bollo)}</td></tr>` : ''}
+      ${c.ritenuta ? `<tr class="muted"><td>Ritenuta d'acconto (−${c.ritenutaPct}%) · Netto</td><td>${eur(c.netto)}</td></tr>` : ''}
+      ${haPrezzoManuale(cur) ? `<tr class="muted"><td>Calcolato da listino</td><td>${eur(c.totaleListino)}</td></tr>` : ''}
     </table>
     ${!cur.ingressiInclusi && c.ingressiPP ? `<p class="muted small">Ingressi stimati a carico turisti/agenzia: ${eur(c.ingressiPP)} a persona.</p>` : ''}`;
 
@@ -613,8 +679,21 @@ function vServizio(id) {
     $('#scadenza').innerHTML = sc ? `Scadenza pagamento: <b>${fmtData(sc)}</b>` : '';
   };
 
-  form.addEventListener('input', e => { if (!e.target.dataset.slotOra && !e.target.dataset.slotCod) upd(); });
-  form.addEventListener('change', e => { if (!e.target.dataset.slotOra && !e.target.dataset.slotCod) upd(); });
+  let formDirty = false;
+  const setDirty = v => { formDirty = v; window._formSporco = v; };
+  form.addEventListener('input', e => { setDirty(true); if (!e.target.dataset.slotOra && !e.target.dataset.slotCod) upd(); });
+  form.addEventListener('change', e => { setDirty(true); if (!e.target.dataset.slotOra && !e.target.dataset.slotCod) upd(); });
+  $$('a[href^="#/tour/"], a[href^="#/preventivo/"]', form).forEach(a => a.addEventListener('click', e => {
+    if (!formDirty) return;
+    e.preventDefault();
+    if (confirm('Hai modifiche non salvate. Vuoi salvarle prima di proseguire?')) {
+      if (salvaServizio(false) === false) return;
+      location.hash = a.getAttribute('href');
+    } else if (confirm('Proseguire senza salvare? Le modifiche andranno perse.')) {
+      setDirty(false);
+      location.hash = a.getAttribute('href');
+    }
+  }));
   $$('[data-sito]', form).forEach(cb => cb.addEventListener('change', () => {
     const v = cb.dataset.sito;
     tappe = cb.checked ? [...tappe, v] : tappe.filter(x => x !== v);
@@ -639,16 +718,19 @@ function vServizio(id) {
       toast('🪄 Gemini sta leggendo il messaggio…');
       const d = await estraiDatiDaMessaggio(txt);
       if (d.agenziaId && agenzia(d.agenziaId)) form.elements['agenziaId'].value = d.agenziaId;
-      else if (d.agenziaNome) {
-        const trovata = db.agenzie.find(a => a.nome.toLowerCase().includes(d.agenziaNome.toLowerCase()) || d.agenziaNome.toLowerCase().includes(a.nome.toLowerCase()));
+      else if (d.agenziaNome && String(d.agenziaNome).trim().length >= 3) {
+        const nomeAg = String(d.agenziaNome).trim().toLowerCase();
+        const trovata = db.agenzie.find(a => a.nome.toLowerCase() === nomeAg)
+          || db.agenzie.find(a => a.nome.length >= 3 && (a.nome.toLowerCase().includes(nomeAg) || nomeAg.includes(a.nome.toLowerCase())));
         if (trovata) form.elements['agenziaId'].value = trovata.id;
       }
       if (d.rifAgenzia) form.elements['rifAgenzia'].value = d.rifAgenzia;
-      if (d.data && /^\d{4}-\d{2}-\d{2}$/.test(d.data)) {
+      if (d.data && isRealDateISO(d.data)) {
         form.elements['data'].value = d.data;
         if (isFestivoItaliano(d.data)) form.elements['festivo'].checked = true;
       }
-      if (d.ora && /^\d{2}:\d{2}$/.test(d.ora)) form.elements['ora'].value = d.ora;
+      const oraN = normOraISO(d.ora);
+      if (oraN) form.elements['ora'].value = oraN;
       if (d.durata === 'intera' || d.durata === 'mezza') form.elements['durata'].value = d.durata;
       if (num(d.pax) > 0) form.elements['pax'].value = num(d.pax);
       if (d.lingua && LINGUE.includes(d.lingua)) form.elements['lingua'].value = d.lingua;
@@ -658,7 +740,8 @@ function vServizio(id) {
       if (d.telContatto) form.elements['telContatto'].value = d.telContatto;
       if (d.autista) form.elements['autista'].value = d.autista;
       if (d.telAutista) form.elements['telAutista'].value = d.telAutista;
-      if (d.orarioLimite && /^\d{2}:\d{2}$/.test(d.orarioLimite)) form.elements['orarioLimite'].value = d.orarioLimite;
+      const limN = normOraISO(d.orarioLimite);
+      if (limN) form.elements['orarioLimite'].value = limN;
       if (d.whispers && ['nessuno', 'agenzia', 'noleggio', 'propri'].includes(d.whispers)) form.elements['whispers'].value = d.whispers;
       if (d.esigenze) form.elements['esigenze'].value = d.esigenze;
       if (d.note && !form.elements['note'].value) form.elements['note'].value = d.note;
@@ -670,6 +753,7 @@ function vServizio(id) {
         }
       }
       upd();
+      setDirty(true);
       toast('🪄 Campi compilati automaticamente! Controlla e salva.');
     } catch (e) {
       alert(e.message);
@@ -680,6 +764,8 @@ function vServizio(id) {
     const pk = tuttiPacchetti().find(x => x.id === e.target.value);
     if (!pk) return;
     tappe = pk.tappe.filter(id => sito(id));
+    delete s.tappePrePioggia;
+    setDirty(true);
     $$('[data-sito]', form).forEach(cb => { cb.checked = tappe.includes(cb.dataset.sito); });
     if (!form.elements['titolo'].value.trim()) form.elements['titolo'].value = pk.titolo;
     form.elements['durata'].value = pk.durata;
@@ -778,7 +864,15 @@ function vServizio(id) {
     upd();
   }));
   $('#btnDup')?.addEventListener('click', () => {
-    const copia = { ...structuredClone(s), ...read(), id: uid(), stato: 'nuova', numPrev: '', numFattura: '', dataFattura: '', dataPagamento: '', tour: undefined, creato: new Date().toISOString() };
+    const base = { ...structuredClone(s), ...structuredClone(read()) };
+    const copia = {
+      ...base, id: uid(), stato: 'nuova', numPrev: '', dataPrev: '', numFattura: '', dataFattura: '', dataPagamento: '',
+      tour: undefined, tappePrePioggia: undefined, aggiornato: undefined, isPenale: false,
+      slots: Object.fromEntries(Object.entries(base.slots || {}).map(([k, v]) => [k, { ora: v?.ora || '' }]).filter(([, v]) => v.ora)),
+      appuntiAI: structuredClone(s.appuntiAI || []),
+      creato: new Date().toISOString()
+    };
+    if (copia.puntoCoords && copia.puntoCoords.testo !== String(copia.puntoIncontro || '').trim()) delete copia.puntoCoords;
     db.servizi.push(copia); save(); toast('Servizio duplicato: modifica la data');
     location.hash = '#/servizio/' + copia.id;
   });
@@ -787,14 +881,35 @@ function vServizio(id) {
     db.servizi = db.servizi.filter(x => x.id !== s.id); save(); toast('Servizio eliminato');
     location.hash = '#/richieste';
   });
+
+  const salvaServizio = rerender => {
+    const prevTappe = orig ? [...(orig.tappe || [])] : [];
+    Object.assign(s, read(), { aggiornato: new Date().toISOString() });
+    // Rimappa gli orari effettivi del tour (indicizzati per posizione) in base all'ID del sito
+    if (s.tour?.tappe && prevTappe.length) {
+      const perId = {};
+      prevTappe.forEach((idOld, k) => { if (s.tour.tappe[k] && !perId[idOld]) perId[idOld] = s.tour.tappe[k]; });
+      const nuovoMappa = {};
+      (s.tappe || []).forEach((idNew, k) => { if (perId[idNew]) nuovoMappa[k] = perId[idNew]; });
+      s.tour.tappe = nuovoMappa;
+    }
+    // Rimuove slot di siti non più nel percorso
+    s.slots = Object.fromEntries(Object.entries(s.slots || {}).filter(([k, v]) => (s.tappe || []).includes(k) && (v?.ora || v?.codice)));
+    if (s.puntoCoords && s.puntoCoords.testo && s.puntoCoords.testo !== String(s.puntoIncontro || '').trim()) delete s.puntoCoords;
+    const idx = db.servizi.findIndex(x => x.id === s.id);
+    if (idx < 0) { s.creato = s.creato || s.aggiornato; db.servizi.push(s); }
+    else db.servizi[idx] = s;
+    if (save() === false) return false;
+    setDirty(false);
+    toast('Salvato ✔');
+    if (rerender) {
+      if (nuovo) location.hash = '#/servizio/' + s.id; else render();
+    }
+    return true;
+  };
   form.addEventListener('submit', e => {
     e.preventDefault();
-    Object.assign(s, read(), { aggiornato: new Date().toISOString() });
-    if (nuovo) { s.creato = s.aggiornato; db.servizi.push(s); }
-    else db.servizi[db.servizi.findIndex(x => x.id === s.id)] = s;
-    save();
-    toast('Salvato ✔');
-    if (nuovo) location.hash = '#/servizio/' + s.id; else render();
+    salvaServizio(true);
   });
   upd();
 }
@@ -897,7 +1012,10 @@ function vPreventivo(id) {
 
 // ---------- Agenda mensile ----------
 function vAgenda(p) {
-  const [y, m] = (p || oggiISO().slice(0, 7)).split('-').map(Number);
+  let [y, m] = String(p || oggiISO().slice(0, 7)).split('-').map(Number);
+  if (!Number.isInteger(y) || y < 1900 || y > 2200 || !Number.isInteger(m) || m < 1 || m > 12) {
+    [y, m] = oggiISO().slice(0, 7).split('-').map(Number);
+  }
   const first = new Date(y, m - 1, 1);
   const start = (first.getDay() + 6) % 7; // lunedì = 0
   const giorni = new Date(y, m, 0).getDate();
@@ -916,7 +1034,7 @@ function vAgenda(p) {
     const sv = db.servizi.filter(s => s.data === ds && attivo(s)).sort(ordinaPerData);
     celle += `<div class="cell ${ds === oggi ? 'today' : ''} ${sv.some(s => conflitti(s).length) ? 'conf' : ''}">
       <div class="dnum">${d}</div>
-      ${sv.map(s => `<a class="ev b-${s.stato}" href="#/servizio/${s.id}" title="${esc(statoLabel(s.stato))}">${esc(s.ora)} ${esc(agenzia(s.agenziaId)?.nome || '')}</a>`).join('')}
+      ${sv.map(s => `<a class="ev b-${esc(s.stato)}" href="#/servizio/${esc(s.id)}" title="${esc(statoLabel(s.stato))}">${esc(s.ora)} ${esc(agenzia(s.agenziaId)?.nome || '')}</a>`).join('')}
     </div>`;
   }
   app.innerHTML = `
@@ -939,16 +1057,17 @@ function vAgenda(p) {
 function vAgenzie() {
   const righe = db.agenzie.map(a => {
     const sv = db.servizi.filter(s => s.agenziaId === a.id && attivo(s));
-    const fatt = sv.filter(s => ['fatturata', 'pagata'].includes(s.stato)).reduce((t, s) => t + calcola(s).totale, 0);
-    const daInc = sv.filter(s => s.stato === 'fatturata').reduce((t, s) => t + calcola(s).totale, 0);
+    const svCont = db.servizi.filter(s => s.agenziaId === a.id && validoContabile(s));
+    const fatt = svCont.filter(s => ['fatturata', 'pagata'].includes(s.stato)).reduce((t, s) => t + calcola(s).totale, 0);
+    const daInc = svCont.filter(s => s.stato === 'fatturata').reduce((t, s) => t + calcola(s).totale, 0);
     const tar = Object.entries(a.tariffe || {}).filter(([, v]) => v !== '' && v != null);
     return `<div class="card">
-      <div class="card-h"><strong>${esc(a.nome)}</strong><button class="btn small" data-edit="${a.id}">Modifica</button></div>
+      <div class="card-h"><strong>${esc(a.nome)}</strong><button class="btn small" data-edit="${esc(a.id)}">Modifica</button></div>
       <div class="muted">${[esc(a.referente), esc(a.telefono), esc(a.email)].filter(Boolean).join(' · ')}</div>
-      <div>${sv.length} servizi · fatturato ${eur(fatt)} · <b>da incassare ${eur(daInc)}</b> · pagamento a ${a.giorniPagamento || db.profilo.giorniPagamento} gg</div>
-      ${tar.length ? `<div class="small">Tariffe dedicate: ${tar.map(([k, v]) => `${k} ${k === 'festivoPct' ? v + '%' : eur(v)}`).join(', ')}</div>` : '<div class="small muted">Tariffe standard</div>'}
+      <div>${sv.length} servizi · fatturato ${eur(fatt)} · <b>da incassare ${eur(daInc)}</b> · pagamento a ${numOr(a.giorniPagamento, numOr(db.profilo.giorniPagamento, 30))} gg</div>
+      ${tar.length ? `<div class="small">Tariffe dedicate: ${tar.map(([k, v]) => `${esc(k)} ${k === 'festivoPct' ? esc(v) + '%' : eur(v)}`).join(', ')}</div>` : '<div class="small muted">Tariffe standard</div>'}
       ${a.note ? `<div class="small">${esc(a.note)}</div>` : ''}
-      <div class="row"><a class="btn small" href="#/richieste/tutte" data-filtra="${a.id}">Vedi servizi</a></div>
+      <div class="row"><a class="btn small" href="#/richieste/tutte" data-filtra="${esc(a.id)}">Vedi servizi</a></div>
     </div>`;
   }).join('');
   app.innerHTML = `
@@ -958,9 +1077,7 @@ function vAgenzie() {
     </section>`;
   $('#btnAddAg').addEventListener('click', () => modaleAgenzia(null, render));
   $$('[data-edit]').forEach(b => b.addEventListener('click', () => modaleAgenzia(b.dataset.edit, render)));
-  $$('[data-filtra]').forEach(b => b.addEventListener('click', () => setTimeout(() => {
-    const f = $('#fAg'); if (f) { f.value = b.dataset.filtra; $('#fPassati').checked = true; f.dispatchEvent(new Event('change', { bubbles: true })); }
-  }, 0)));
+  $$('[data-filtra]').forEach(b => b.addEventListener('click', () => { filtroAgenziaPendente = b.dataset.filtra; }));
 }
 
 function modaleAgenzia(id, onSave) {
@@ -1065,7 +1182,7 @@ function vSiti() {
           </div>
           <div class="small">${esc(p.zona)} · ${esc(cat.l)}</div>
           ${p.note ? `<div class="small muted">${esc(p.note)}</div>` : ''}
-          ${p.lat != null ? `<div class="small"><a href="${urlMappaSmart(p.lat, p.lng, p.nome)}" target="_blank" rel="noopener">🗺️ Apri mappa ↗</a></div>` : ''}
+          ${p.lat != null ? `<div class="small"><a href="${esc(urlMappaSmart(p.lat, p.lng, p.nome))}" target="_blank" rel="noopener">🗺️ Apri mappa ↗</a></div>` : ''}
         </div>`;
       }).join('')}
     </div>
@@ -1135,8 +1252,25 @@ function modaleSito(id) {
     }
   };
   $('#btnDelSito')?.addEventListener('click', () => {
-    if (db.servizi.some(s => (s.tappe || []).includes(id)) && !confirm('Il sito è usato in alcuni servizi. Eliminarlo comunque?')) return;
-    db.siti = db.siti.filter(x => x.id !== id); save(); dlg.close(); render();
+    if (db.servizi.some(s => (s.tappe || []).includes(id)) && !confirm('Il sito è usato in alcuni servizi. Eliminarlo comunque? Verrà rimosso anche dai loro itinerari.')) return;
+    const st = sito(id);
+    (st?.tavole || []).forEach(tv => { if (tv.mediaId && typeof idbEliminaMedia === 'function') idbEliminaMedia(tv.mediaId); });
+    db.siti = db.siti.filter(x => x.id !== id);
+    db.servizi.forEach(s => {
+      if (!(s.tappe || []).includes(id)) return;
+      const vecchie = [...s.tappe];
+      s.tappe = vecchie.filter(x => x !== id);
+      if (s.tour?.tappe) {
+        const nuovoMappa = {};
+        let k2 = 0;
+        vecchie.forEach((x, k) => { if (x === id) return; if (s.tour.tappe[k]) nuovoMappa[k2] = s.tour.tappe[k]; k2++; });
+        s.tour.tappe = nuovoMappa;
+      }
+      if (s.slots) delete s.slots[id];
+      if (Array.isArray(s.tappePrePioggia)) s.tappePrePioggia = s.tappePrePioggia.filter(x => x !== id);
+    });
+    (db.pacchetti || []).forEach(pk => { pk.tappe = (pk.tappe || []).filter(x => x !== id); });
+    save(); dlg.close(); render();
   });
   $('#fSito').addEventListener('submit', e => {
     e.preventDefault();
@@ -1275,8 +1409,8 @@ function vImpostazioni() {
     db.profilo = {
       ...p, nome: o.nome, tesserino: o.tesserino, piva: o.piva, cf: o.cf, telefono: o.telefono, email: o.email, iban: o.iban,
       regimeFiscale: o.regimeFiscale || 'forfettario', bolloCliente: !!o.bolloCliente,
-      ivaPct: num(o.ivaPct) || 22, ritenutaPct: num(o.ritenutaPct) || 20,
-      condizioni: o.condizioni, giorniPagamento: num(o.giorniPagamento) || 30, spostamento: o.spostamento === '' ? 10 : num(o.spostamento),
+      ivaPct: numOr(o.ivaPct, 22), ritenutaPct: numOr(o.ritenutaPct, 20),
+      condizioni: o.condizioni, giorniPagamento: numOr(o.giorniPagamento, 30), spostamento: numOr(o.spostamento, 10),
       tariffe: { mezza: num(o.t_mezza), intera: num(o.t_intera), oraExtra: num(o.t_oraExtra), lingua: num(o.t_lingua), festivoPct: num(o.t_festivoPct) }
     };
     save(); toast('Profilo salvato');
@@ -1356,7 +1490,16 @@ function vImpostazioni() {
       alert('❌ Connessione non riuscita:\n' + err.message);
     }
   });
-  $('#btnExport').addEventListener('click', () => scarica(`guidapa-backup-${oggiISO()}.json`, JSON.stringify(db, null, 2), 'application/json'));
+  $('#btnExport').addEventListener('click', async () => {
+    const out = structuredClone(db);
+    if (typeof idbEsportaTuttiMedia === 'function') {
+      try {
+        const media = await idbEsportaTuttiMedia();
+        if (Object.keys(media).length) out._media = media;
+      } catch {}
+    }
+    scarica(`guidapa-backup-${oggiISO()}.json`, JSON.stringify(out, null, 2), 'application/json');
+  });
   $('#btnCsv').addEventListener('click', () => {
     const cols = ['Data', 'Ora', 'Fine', 'Agenzia', 'Rif', 'Stato', 'Pax', 'Lingua', 'Incontro', 'Itinerario', 'Totale', 'N. fattura', 'Data fattura', 'Scadenza', 'Incassato il'];
     const rows = [...db.servizi].sort(ordinaPerData).map(s => [s.data, s.ora, oraFine(s), agenzia(s.agenziaId)?.nome || '', s.rifAgenzia, statoLabel(s.stato), s.pax, s.lingua, s.puntoIncontro, s.titolo || percorsoTesto(s), calcola(s).totale.toFixed(2).replace('.', ','), s.numFattura, s.dataFattura, scadenzaPagamento(s), s.dataPagamento]);
@@ -1364,13 +1507,28 @@ function vImpostazioni() {
     scarica(`guidapa-servizi-${oggiISO()}.csv`, '\ufeff' + csv, 'text/csv');
   });
   $('#fileImport').addEventListener('change', async e => {
-    const f = e.target.files[0]; if (!f) return;
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    let d;
     try {
-      const d = JSON.parse(await f.text());
-      if (!Array.isArray(d.servizi) || !Array.isArray(d.agenzie)) throw new Error('formato');
-      if (!confirm(`Ripristinare il backup? (${d.servizi.length} servizi, ${d.agenzie.length} agenzie) I dati attuali verranno sostituiti.`)) return;
-      db = migrate(d); save(); toast('Backup ripristinato'); render();
-    } catch { alert('File non valido.'); }
+      d = JSON.parse(await f.text());
+      if (!d || typeof d !== 'object' || !Array.isArray(d.servizi) || !Array.isArray(d.agenzie)) throw new Error('formato');
+    } catch { alert('File non valido.'); return; }
+    if (!confirm(`Ripristinare il backup? (${d.servizi.length} servizi, ${d.agenzie.length} agenzie) I dati attuali verranno sostituiti.`)) return;
+    const media = d._media && typeof d._media === 'object' ? d._media : null;
+    delete d._media;
+    if (media && typeof idbImportaTuttiMedia === 'function') {
+      const nonSalvati = await idbImportaTuttiMedia(media);
+      // Se IndexedDB non è disponibile (es. apertura locale), riporta le immagini inline nella cartelletta
+      if (nonSalvati.length) {
+        (d.siti || []).forEach(st => (st.tavole || []).forEach(tv => {
+          if (tv.mediaId && nonSalvati.includes(tv.mediaId) && media[tv.mediaId]) { tv.src = media[tv.mediaId]; delete tv.mediaId; }
+        }));
+      }
+    }
+    if (typeof fermaGeofenceTour === 'function') fermaGeofenceTour(true);
+    db = migrate(d); save(); toast('Backup ripristinato'); render();
   });
   $('#btnForceUpdate').addEventListener('click', async () => {
     try {
@@ -1387,9 +1545,21 @@ function vImpostazioni() {
     setTimeout(() => location.reload(), 250);
   });
   $('#btnReset').addEventListener('click', () => {
-    if (!confirm('Cancellare TUTTI i dati? Scarica prima un backup!')) return;
+    if (!confirm('Cancellare TUTTI i dati su questo dispositivo? Scarica prima un backup!')) return;
     if (prompt('Scrivi CANCELLA per confermare') !== 'CANCELLA') return;
-    db = structuredClone(DEFAULT_DB); save(); toast('Dati cancellati'); render();
+    if (typeof syncTimer !== 'undefined') clearTimeout(syncTimer);
+    if (typeof fermaGeofenceTour === 'function') fermaGeofenceTour(true);
+    if (typeof tourTimer !== 'undefined') clearInterval(tourTimer);
+    const svuotaCloud = cloudAttivo() && confirm('Vuoi svuotare anche l\'archivio Cloud JSONBin?\n\nOK = cancella anche sul Cloud\nAnnulla = cancella SOLO su questo dispositivo (il Cloud resta intatto)');
+    db = structuredClone(DEFAULT_DB);
+    if (svuotaCloud) {
+      save();
+    } else {
+      save({ skipCloud: true });
+      if (cloudAttivo()) { secrets.autoSync = false; secrets.dirty = false; saveSecrets(); }
+    }
+    toast(svuotaCloud ? 'Dati cancellati (anche dal Cloud)' : 'Dati locali cancellati · sincronizzazione automatica sospesa');
+    render();
   });
 }
 
@@ -1397,7 +1567,7 @@ function scarica(nome, contenuto, tipo) {
   const url = URL.createObjectURL(new Blob([contenuto], { type: tipo }));
   const a = Object.assign(document.createElement('a'), { href: url, download: nome });
   document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 // ---------- Avvio ----------

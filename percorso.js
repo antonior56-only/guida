@@ -88,7 +88,7 @@ async function geocodificaIndirizzo(testo, zonaDefault = 'Palermo') {
   const haCitta = /palermo|cefal|monreale|mondello|sicilia/i.test(q);
   const query = haCitta ? q : `${q}, ${zonaDefault}, Sicilia`;
   const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=it&q=${encodeURIComponent(query)}`;
-  const res = await fetch(url, { headers: { 'Accept-Language': 'it' } });
+  const res = await fetchConTimeout(url, { headers: { 'Accept-Language': 'it' } }, 10000);
   const arr = await res.json().catch(() => []);
   if (!Array.isArray(arr) || !arr.length) throw new Error(`Indirizzo non trovato per "${q}". Prova a specificare anche la città (es. "${q}, Palermo").`);
   return { lat: Number(arr[0].lat), lng: Number(arr[0].lon), display: arr[0].display_name };

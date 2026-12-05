@@ -46,7 +46,8 @@ self.addEventListener('fetch', e => {
       .then(r => {
         if (r && r.ok) {
           const copy = r.clone();
-          caches.open(CACHE).then(c => c.put(e.request, copy));
+          const cleanReq = new Request(u.origin + u.pathname);
+          caches.open(CACHE).then(c => c.put(cleanReq, copy));
         }
         return r;
       })

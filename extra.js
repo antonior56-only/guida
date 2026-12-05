@@ -219,6 +219,14 @@ function apriModaleLogistica(zonaIniziale = 'Palermo', telAutista = '') {
 // ---------- 4. Dettatura vocale al microfono (Web Speech API) ----------
 const speechSupportato = () => Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
 
+let _dettaturaAttiva = null;
+function fermaDettaturaAttiva() {
+  if (_dettaturaAttiva) {
+    try { _dettaturaAttiva.stop(); } catch {}
+    _dettaturaAttiva = null;
+  }
+}
+
 function collegaDettatura(btnEl, inputEl, lang = 'it-IT') {
   if (!btnEl || !inputEl) return;
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -231,11 +239,13 @@ function collegaDettatura(btnEl, inputEl, lang = 'it-IT') {
 
   btnEl.onclick = () => {
     if (attivo && rec) { rec.stop(); return; }
+    fermaDettaturaAttiva();
     rec = new SR();
     rec.lang = lang;
     rec.interimResults = false;
     rec.maxAlternatives = 1;
     attivo = true;
+    _dettaturaAttiva = rec;
     const origTxt = btnEl.textContent;
     btnEl.textContent = '🔴 Ascolto…';
     btnEl.classList.add('mic-on');
@@ -251,10 +261,11 @@ function collegaDettatura(btnEl, inputEl, lang = 'it-IT') {
     rec.onerror = () => toast('Microfono non disponibile o permesso negato');
     rec.onend = () => {
       attivo = false;
+      if (_dettaturaAttiva === rec) _dettaturaAttiva = null;
       btnEl.textContent = origTxt;
       btnEl.classList.remove('mic-on');
     };
-    try { rec.start(); } catch { attivo = false; btnEl.textContent = origTxt; }
+    try { rec.start(); } catch { attivo = false; _dettaturaAttiva = null; btnEl.textContent = origTxt; }
   };
 }
 
@@ -267,8 +278,8 @@ function vStatistiche(annoParam) {
 
   const filtraAnno = s => anno === 'tutti' || s.data?.startsWith(anno);
   // Conta nei ricavi i servizi svolti/fatturati/pagati/confermati + eventuali annullati con penale!
-  const validi = db.servizi.filter(s => filtraAnno(s) && (attivo(s) || (s.isPenale && num(s.penalePct) > 0)));
-  const maturati = validi.filter(s => ['confermata', 'svolta', 'fatturata', 'pagata'].includes(s.stato) || (s.isPenale && num(s.penalePct) > 0));
+  const validi = db.servizi.filter(s => filtraAnno(s) && validoContabile(s));
+  const maturati = validi.filter(s => ['confermata', 'svolta', 'fatturata', 'pagata'].includes(s.stato) || (s.isPenale && numOr(s.penalePct, 50) > 0));
   const incassati = validi.filter(s => s.stato === 'pagata');
   const daInc = validi.filter(s => s.stato === 'fatturata');
   const oggi = oggiISO();
@@ -294,7 +305,7 @@ function vStatistiche(annoParam) {
     const sv = maturati.filter(s => s.agenziaId === ag.id);
     const tot = sv.reduce((a, s) => a + calcola(s).totale, 0);
     const inc = sv.filter(s => s.stato === 'fatturata').reduce((a, s) => a + calcola(s).totale, 0);
-    const pagatiConDate = sv.filter(s => s.stato === 'pagata' && s.dataFattura && s.dataPagamento);
+    const pagatiConDate = sv.filter(s => s.stato === 'pagata' && isRealDateISO(s.dataFattura) && isRealDateISO(s.dataPagamento));
     const ggMedi = pagatiConDate.length
       ? Math.round(pagatiConDate.reduce((a, s) => a + (new Date(s.dataPagamento) - new Date(s.dataFattura)) / 86400000, 0) / pagatiConDate.length)
       : null;

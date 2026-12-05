@@ -259,7 +259,10 @@ function card(s, { azioni = false } = {}) {
   if (!azioni) return `<a class="card st-${stCls}" href="#/servizio/${esc(s.id)}">${body}</a>`;
   return `<div class="card st-${stCls}">
     <a href="#/servizio/${esc(s.id)}" style="text-decoration:none;color:inherit;display:flex;flex-direction:column;gap:5px">${body}</a>
-    <div class="row wrap" style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--line)">
+    <div class="row wrap" style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--line);align-items:center">
+      <select class="sel-stato-rapido" data-stato-serv="${esc(s.id)}" aria-label="Cambia stato" style="width:auto;min-height:0;padding:4px 8px;font-size:.85rem">
+        ${STATI.map(st => `<option value="${esc(st.k)}" ${st.k === s.stato ? 'selected' : ''}>${esc(st.l)}</option>`).join('')}
+      </select>
       <a class="btn small" href="#/servizio/${esc(s.id)}">✏️ Modifica</a>
       <button type="button" class="btn small danger" data-del-serv="${esc(s.id)}">🗑 Elimina</button>
     </div>
@@ -401,6 +404,19 @@ function vRichieste(filtro) {
     arr.sort(ordinaPerData);
     if (passati) arr.reverse();
     out.innerHTML = lista(arr, 'Nessuna richiesta con questi filtri', { azioni: true });
+    $$('[data-stato-serv]', out).forEach(selEl => selEl.addEventListener('change', () => {
+      const idSt = selEl.dataset.statoServ;
+      const sv = db.servizi.find(x => x.id === idSt);
+      if (!sv) return;
+      const nuovoStato = selEl.value;
+      sv.stato = nuovoStato;
+      if (nuovoStato === 'pagata' && !sv.dataPagamento) sv.dataPagamento = oggiISO();
+      if (nuovoStato === 'fatturata' && !sv.dataFattura) sv.dataFattura = oggiISO();
+      sv.aggiornato = new Date().toISOString();
+      if (save() === false) { vRichieste(f); return; }
+      toast(`Stato aggiornato: ${statoLabel(nuovoStato)}`);
+      vRichieste(f);
+    }));
     $$('[data-del-serv]', out).forEach(btn => btn.addEventListener('click', () => {
       const idDel = btn.dataset.delServ;
       const sv = db.servizi.find(x => x.id === idDel);
@@ -1419,7 +1435,7 @@ function vImpostazioni() {
       <button class="btn" type="button" id="btnForceUpdate">🔄 Aggiorna versione app</button>
       <button class="btn danger" id="btnReset">Cancella tutti i dati</button>
     </div>
-    <p class="muted small">Versione app: <b>v20</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
+    <p class="muted small">Versione app: <b>v21</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
   </section>`;
 
   $('#fProf').addEventListener('submit', e => {

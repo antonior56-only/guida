@@ -367,14 +367,18 @@ function caricaEsempio() {
 }
 
 // ---------- Elenco richieste ----------
+let richiestePassatiOn = true;
 function vRichieste(filtro) {
   const f = filtro || 'tutte';
+  const oggi = oggiISO();
+  const nPassati = db.servizi.filter(s => s.data && s.data < oggi).length;
   app.innerHTML = `
     <div class="panel">
       <div class="row wrap filter-bar">
         <input id="q" type="search" placeholder="Cerca agenzia, luogo, riferimento, note…" class="grow">
         <select id="fAg" class="sel-auto"><option value="">Tutte le agenzie</option>${db.agenzie.map(a => `<option value="${esc(a.id)}">${esc(a.nome)}</option>`).join('')}</select>
         <label class="chk"><input type="checkbox" id="fPassati"> mostra passati</label>
+        <button type="button" class="btn small danger" id="btnDelPassati" ${nPassati ? '' : 'disabled'}>🗑 Elimina passati (${nPassati})</button>
       </div>
       <div class="chips">
         ${[['tutte', 'Tutte'], ...STATI.map(s => [s.k, s.l])].map(([k, l]) => `<a class="chip ${k === f ? 'on' : ''}" href="#/richieste/${k}">${l} <small>${k === 'tutte' ? db.servizi.length : db.servizi.filter(s => s.stato === k).length}</small></a>`).join('')}
@@ -382,18 +386,20 @@ function vRichieste(filtro) {
     </div>
     <div id="out"></div>`;
   const out = $('#out');
-  // Mostra di default anche le richieste passate per poterle modificare o eliminare rapidamente
-  $('#fPassati').checked = true;
+  $('#fPassati').checked = richiestePassatiOn;
   if (filtroAgenziaPendente && db.agenzie.some(a => a.id === filtroAgenziaPendente)) {
     $('#fAg').value = filtroAgenziaPendente;
+    $('#fPassati').checked = true;
+    richiestePassatiOn = true;
   }
   filtroAgenziaPendente = null;
   const draw = () => {
     const q = $('#q').value.toLowerCase().trim();
     const ag = $('#fAg').value;
     const passati = $('#fPassati').checked;
-    const oggi = oggiISO();
-    let arr = db.servizi.filter(s => (f === 'tutte' || s.stato === f) && (!ag || s.agenziaId === ag) && (passati || s.data >= oggi));
+    richiestePassatiOn = passati;
+    const oggiCur = oggiISO();
+    let arr = db.servizi.filter(s => (f === 'tutte' || s.stato === f) && (!ag || s.agenziaId === ag) && (passati || s.data >= oggiCur));
     if (q) arr = arr.filter(s => [agenzia(s.agenziaId)?.nome, s.puntoIncontro, s.rifAgenzia, s.note, s.titolo, s.contatto, s.testoOriginale, percorsoTesto(s)].join(' ').toLowerCase().includes(q));
     arr.sort(ordinaPerData);
     if (passati) arr.reverse();
@@ -409,6 +415,16 @@ function vRichieste(filtro) {
       vRichieste(f);
     }));
   };
+  $('#btnDelPassati')?.addEventListener('click', () => {
+    const oggiCur = oggiISO();
+    const daEliminare = db.servizi.filter(s => s.data && s.data < oggiCur);
+    if (!daEliminare.length) return;
+    if (!confirm(`Eliminare definitivamente tutte le ${daEliminare.length} richieste con data passata?`)) return;
+    db.servizi = db.servizi.filter(s => !s.data || s.data >= oggiCur);
+    if (save() === false) return;
+    toast(`Eliminate ${daEliminare.length} richieste passate`);
+    vRichieste(f);
+  });
   $('#q').oninput = draw;
   $('#fAg').onchange = draw;
   $('#fPassati').onchange = draw;
@@ -1416,7 +1432,7 @@ function vImpostazioni() {
       <button class="btn" type="button" id="btnForceUpdate">🔄 Aggiorna versione app</button>
       <button class="btn danger" id="btnReset">Cancella tutti i dati</button>
     </div>
-    <p class="muted small">Versione app: <b>v18</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
+    <p class="muted small">Versione app: <b>v19</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
   </section>`;
 
   $('#fProf').addEventListener('submit', e => {

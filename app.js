@@ -1082,7 +1082,7 @@ function vFattura(id) {
     const testoEmail = () => [
       `Gentile ${ag?.referente || ag?.nome || 'Cliente'},`,
       '',
-      `in allegato trasmettiamo ${tipoDoc === 'proforma' ? 'l'avviso di parcella / pro-forma' : 'la copia di cortesia della fattura'} n. ${s.numFattura} del ${fmtData(s.dataFattura)} relativa al servizio del ${fmtData(s.data)}${s.rifAgenzia ? ' (Vs. rif. ' + s.rifAgenzia + ')' : ''}.`,
+      `in allegato trasmettiamo ${tipoDoc === 'proforma' ? 'l\'avviso di parcella / pro-forma' : 'la copia di cortesia della fattura'} n. ${s.numFattura} del ${fmtData(s.dataFattura)} relativa al servizio del ${fmtData(s.data)}${s.rifAgenzia ? ' (Vs. rif. ' + s.rifAgenzia + ')' : ''}.`,
       tipoDoc === 'cortesia' ? 'La fattura elettronica ufficiale è stata / verrà trasmessa tramite Sistema di Interscambio (SDI).' : '',
       '',
       `Importo da corrispondere: ${eur(c.ritenuta ? nettoDoc : totDoc)}`,
@@ -1232,14 +1232,14 @@ function vFattura(id) {
         </table>
         <p class="small muted">${
           c.regime === 'forfettario'
-            ? 'Operazione effettuata ai sensi dell'art. 1, commi 54-89, L. 190/2014 (Regime forfettario) – franchigia da IVA e non soggetta a ritenuta d'acconto.' + (c.imponibile > 77.47 ? ' Imposta di bollo da € 2,00 assolta in modo virtuale ai sensi del DM 17/06/2014.' : '')
+            ? 'Operazione effettuata ai sensi dell\'art. 1, commi 54-89, L. 190/2014 (Regime forfettario) – franchigia da IVA e non soggetta a ritenuta d\'acconto.' + (c.imponibile > 77.47 ? ' Imposta di bollo da € 2,00 assolta in modo virtuale ai sensi del DM 17/06/2014.' : '')
             : c.regime === 'ritenuta'
-              ? 'Prestazione soggetta a ritenuta d'acconto.' + (c.imponibile > 77.47 ? ' Imposta di bollo da € 2,00 ove dovuta.' : '')
+              ? 'Prestazione soggetta a ritenuta d\'acconto.' + (c.imponibile > 77.47 ? ' Imposta di bollo da € 2,00 ove dovuta.' : '')
               : 'Importi con IVA ordinaria come da riepilogo.'
         }</p>
         <p class="small muted">${tipoDoc === 'proforma'
-          ? 'Il presente documento non costituisce fattura fiscale ai sensi dell'art. 21 DPR 633/72. La fattura elettronica verrà emessa al ricevimento del pagamento.'
-          : 'Copia di cortesia priva di valenza fiscale ai sensi dell'art. 21 DPR 633/72. L'originale elettronico è trasmesso tramite Sistema di Interscambio (SDI).'
+          ? 'Il presente documento non costituisce fattura fiscale ai sensi dell\'art. 21 DPR 633/72. La fattura elettronica verrà emessa al ricevimento del pagamento.'
+          : 'Copia di cortesia priva di valenza fiscale ai sensi dell\'art. 21 DPR 633/72. L\'originale elettronico è trasmesso tramite Sistema di Interscambio (SDI).'
         }</p>
       </section>
       <section class="small" style="margin-top:14px;padding-top:10px;border-top:1px solid var(--line)">
@@ -1690,7 +1690,7 @@ function vImpostazioni() {
       <button class="btn" type="button" id="btnForceUpdate">🔄 Aggiorna versione app</button>
       <button class="btn danger" id="btnReset">Cancella tutti i dati</button>
     </div>
-    <p class="muted small">Versione app: <b>v22</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
+    <p class="muted small">Versione app: <b>v23</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
   </section>`;
 
   $('#fProf').addEventListener('submit', e => {

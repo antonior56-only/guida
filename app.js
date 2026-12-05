@@ -56,6 +56,7 @@ function migrate(d) {
   d.profilo = { ...structuredClone(DEFAULT_DB.profilo), ...(d.profilo || {}) };
   d.profilo.tariffe = { ...DEFAULT_DB.profilo.tariffe, ...(d.profilo.tariffe || {}) };
   d.seq ??= 1;
+  d.seqFatt ??= 1;
   return d;
 }
 function save({ skipCloud = false } = {}) {
@@ -264,6 +265,7 @@ function card(s, { azioni = false } = {}) {
         ${STATI.map(st => `<option value="${esc(st.k)}" ${st.k === s.stato ? 'selected' : ''}>${esc(st.l)}</option>`).join('')}
       </select>
       <a class="btn small" href="#/servizio/${esc(s.id)}">✏️ Modifica</a>
+      <a class="btn small" href="#/fattura/${esc(s.id)}">🧾 Fattura</a>
       <button type="button" class="btn small danger" data-del-serv="${esc(s.id)}">🗑 Elimina</button>
     </div>
   </div>`;
@@ -274,7 +276,7 @@ const lista = (arr, vuoto = 'Nessun servizio', opts = {}) => arr.length ? `<div 
 let filtroAgenziaPendente = null;
 const routes = {
   dashboard: vDashboard, richieste: vRichieste, agenda: vAgenda, agenzie: vAgenzie,
-  siti: vSiti, impostazioni: vImpostazioni, servizio: vServizio, preventivo: vPreventivo,
+  siti: vSiti, impostazioni: vImpostazioni, servizio: vServizio, preventivo: vPreventivo, fattura: vFattura,
   tour: p => vTour(p), // definita in tour.js
   statistiche: p => vStatistiche(p), // definita in extra.js
   ospiti: p => vOspiti(p) // definita in tourforge_plus.js (vista sola lettura per i turisti via QR)
@@ -293,7 +295,7 @@ function render() {
   window._formSporco = false;
   if (route !== 'tour' && typeof fermaGeofenceTour === 'function') fermaGeofenceTour(true);
   if (route !== 'ospiti') document.body.classList.remove('guest-mode');
-  $$('.tabs a').forEach(a => a.classList.toggle('active', a.dataset.route === route || (route === 'servizio' && a.dataset.route === 'richieste')));
+  $$('.tabs a').forEach(a => a.classList.toggle('active', a.dataset.route === route || (['servizio', 'preventivo', 'fattura'].includes(route) && a.dataset.route === 'richieste')));
   try { $('.tabs a.active')?.scrollIntoView({ inline: 'center', block: 'nearest' }); } catch {}
   window.scrollTo(0, 0);
   routes[route](p);
@@ -459,7 +461,7 @@ function vServizio(id) {
       <section class="panel">
         <div class="row between"><h2>${nuovo ? 'Nuova richiesta' : 'Servizio'}</h2>
           <div class="row wrap">
-            ${!nuovo ? `<a class="btn primary" href="#/tour/${s.id}">🚶 Modalità tour</a><a class="btn" href="#/preventivo/${s.id}">📄 Preventivo</a><button type="button" class="btn" id="btnVigiliaServ">📲 Vigilia</button><button type="button" class="btn" id="btnDup">⧉ Duplica</button>` : ''}
+            ${!nuovo ? `<a class="btn primary" href="#/tour/${s.id}">🚶 Modalità tour</a><a class="btn" href="#/preventivo/${s.id}">📄 Preventivo</a><a class="btn" href="#/fattura/${s.id}">🧾 Fattura</a><button type="button" class="btn" id="btnVigiliaServ">📲 Vigilia</button><button type="button" class="btn" id="btnDup">⧉ Duplica</button>` : ''}
             <button class="btn ${nuovo ? 'primary' : ''}" type="submit">💾 Salva</button>
           </div>
         </div>
@@ -718,7 +720,7 @@ function vServizio(id) {
   const setDirty = v => { formDirty = v; window._formSporco = v; };
   form.addEventListener('input', e => { setDirty(true); if (!e.target.dataset.slotOra && !e.target.dataset.slotCod) upd(); });
   form.addEventListener('change', e => { setDirty(true); if (!e.target.dataset.slotOra && !e.target.dataset.slotCod) upd(); });
-  $$('a[href^="#/tour/"], a[href^="#/preventivo/"]', form).forEach(a => a.addEventListener('click', e => {
+  $$('a[href^="#/tour/"], a[href^="#/preventivo/"], a[href^="#/fattura/"]', form).forEach(a => a.addEventListener('click', e => {
     if (!formDirty) return;
     e.preventDefault();
     if (confirm('Hai modifiche non salvate. Vuoi salvarle prima di proseguire?')) {
@@ -1043,6 +1045,259 @@ function vPreventivo(id) {
     catch { prompt('Copia il testo:', testo); }
   });
   $('#btnSegna')?.addEventListener('click', () => { s.stato = 'preventivata'; save(); toast('Segnato come preventivato'); render(); });
+}
+
+// ---------- Fattura di cortesia / Pro-forma stampabile ----------
+function vFattura(id) {
+  const s = db.servizi.find(x => x.id === id);
+  if (!s) { app.innerHTML = '<p class="panel">Servizio non trovato.</p>'; return; }
+  db.seqFatt ??= 1;
+  if (!s.numFattura) {
+    s.numFattura = `${new Date().getFullYear()}/${String(db.seqFatt++).padStart(3, '0')}`;
+    if (!s.dataFattura) s.dataFattura = oggiISO();
+    save();
+  } else if (!s.dataFattura) {
+    s.dataFattura = oggiISO();
+    save();
+  }
+  const p = db.profilo, ag = agenzia(s.agenziaId), c = calcola(s);
+  const speseTour = (s.tour?.spese || []).filter(x => num(x.importo) > 0);
+  const totSpeseTour = speseTour.reduce((a, x) => a + num(x.importo), 0);
+  const profiloIncompleto = !p.nome;
+  const oggi = oggiISO();
+
+  let tipoDoc = s.tipoFattura === 'proforma' ? 'proforma' : 'cortesia';
+  let includiSpese = s.includiSpeseFattura === true && totSpeseTour > 0;
+
+  const draw = () => {
+    const scad = scadenzaPagamento(s);
+    const scaduta = Boolean(s.stato === 'fatturata' && scad && scad < oggi);
+    const rimborso = includiSpese ? totSpeseTour : 0;
+    const totDoc = c.totale + rimborso;
+    const nettoDoc = c.netto + rimborso;
+    const titoloDoc = tipoDoc === 'proforma' ? 'AVVISO DI PARCELLA / PRO-FORMA' : 'FATTURA DI CORTESIA';
+    const causale = `${tipoDoc === 'proforma' ? 'Pro-forma' : 'Fattura'} n. ${s.numFattura} del ${fmtData(s.dataFattura)} - ${s.titolo || 'Servizio guida'}${s.rifAgenzia ? ' (rif. ' + s.rifAgenzia + ')' : ''}`;
+    const descRiga = `Servizio di visita guidata del ${fmtData(s.data)} (${s.ora}–${oraFine(s)})${s.titolo ? ' – ' + s.titolo : ''}${s.pax ? `, ${s.pax} pax` : ''}${s.lingua ? `, lingua ${s.lingua}` : ''}${s.rifAgenzia ? ` [Rif. ${s.rifAgenzia}]` : ''}`;
+
+    const testoEmail = () => [
+      `Gentile ${ag?.referente || ag?.nome || 'Cliente'},`,
+      '',
+      `in allegato trasmettiamo ${tipoDoc === 'proforma' ? 'l'avviso di parcella / pro-forma' : 'la copia di cortesia della fattura'} n. ${s.numFattura} del ${fmtData(s.dataFattura)} relativa al servizio del ${fmtData(s.data)}${s.rifAgenzia ? ' (Vs. rif. ' + s.rifAgenzia + ')' : ''}.`,
+      tipoDoc === 'cortesia' ? 'La fattura elettronica ufficiale è stata / verrà trasmessa tramite Sistema di Interscambio (SDI).' : '',
+      '',
+      `Importo da corrispondere: ${eur(c.ritenuta ? nettoDoc : totDoc)}`,
+      scad ? `Scadenza pagamento: ${fmtData(scad)}` : '',
+      p.iban ? `IBAN: ${p.iban}` : '',
+      `Causale: ${causale}`,
+      '',
+      'Cordiali saluti,',
+      p.nome || '',
+      p.telefono || ''
+    ].filter((r, i, a) => r !== '' || (i > 0 && a[i - 1] !== '')).join('\n');
+
+    const testoWa = () => [
+      `🧾 ${tipoDoc === 'proforma' ? 'Pro-forma' : 'Fattura'} n. ${s.numFattura} del ${fmtData(s.dataFattura)}`,
+      `📅 Servizio: ${fmtData(s.data)} – ${s.titolo || percorsoTesto(s) || 'Visita guidata'}${s.rifAgenzia ? ' (rif. ' + s.rifAgenzia + ')' : ''}`,
+      `💶 Importo: ${eur(c.ritenuta ? nettoDoc : totDoc)}`,
+      scad ? `⏳ Scadenza: ${fmtData(scad)}` : '',
+      p.iban ? `🏦 IBAN: ${p.iban}` : '',
+      `📝 Causale: ${causale}`,
+      p.nome ? `\n${p.nome}` : ''
+    ].filter(Boolean).join('\n');
+
+    const testoSdi = () => [
+      '=== DATI PER FATTURA ELETTRONICA (SDI) ===',
+      `Numero: ${s.numFattura} | Data: ${s.dataFattura}`,
+      `Cliente: ${ag?.nome || '—'}`,
+      `P.IVA / SDI: ${ag?.piva || '—'}`,
+      s.rifAgenzia ? `Rif. pratica / Ordine: ${s.rifAgenzia}` : '',
+      '--- RIGA PRESTAZIONE ---',
+      `Descrizione: ${descRiga}`,
+      `Imponibile: ${c.imponibile.toFixed(2).replace('.', ',')} EUR`,
+      c.regime === 'ordinario'
+        ? `IVA ${c.ivaPct}%: ${c.iva.toFixed(2).replace('.', ',')} EUR`
+        : (c.regime === 'forfettario' ? 'Natura IVA: N2.2 (Regime forfettario L. 190/2014)' : 'Natura IVA: N2.2 / Esente'),
+      c.bollo ? `Bollo virtuale: 2,00 EUR (art. 6 DM 17/06/2014)` : '',
+      c.ritenuta ? `Ritenuta d'acconto ${c.ritenutaPct}%: -${c.ritenuta.toFixed(2).replace('.', ',')} EUR` : '',
+      ...(rimborso ? [
+        '--- RIGA RIMBORSO SPESE (ART. 15) ---',
+        `Descrizione: Rimborso spese anticipate documentate (${speseTour.map(x => x.desc).join(', ')})`,
+        `Importo: ${rimborso.toFixed(2).replace('.', ',')} EUR | Natura IVA: N1 (escluso art. 15 DPR 633/72)`
+      ] : []),
+      '--- PAGAMENTO ---',
+      `Totale documento: ${totDoc.toFixed(2).replace('.', ',')} EUR`,
+      c.ritenuta ? `Netto a pagare: ${nettoDoc.toFixed(2).replace('.', ',')} EUR` : '',
+      scad ? `Scadenza: ${scad}` : '',
+      p.iban ? `IBAN: ${p.iban}` : ''
+    ].filter(Boolean).join('\n');
+
+    const testoSollecito = () => [
+      `Gentile ${ag?.referente || ag?.nome || 'Cliente'},`,
+      '',
+      `con la presente segnaliamo cortesemente che risulta ancora in attesa di riscontro il pagamento della fattura n. ${s.numFattura} del ${fmtData(s.dataFattura)} (servizio del ${fmtData(s.data)}${s.rifAgenzia ? ', rif. ' + s.rifAgenzia : ''}), scaduta il ${fmtData(scad)}.`,
+      '',
+      `Importo dovuto: ${eur(c.ritenuta ? nettoDoc : totDoc)}`,
+      p.iban ? `IBAN: ${p.iban}` : '',
+      `Causale: ${causale}`,
+      '',
+      'Qualora il bonifico fosse già stato disposto, Vi preghiamo di non tenere conto della presente.',
+      'Ringraziando per la collaborazione, porgiamo cordiali saluti.',
+      p.nome || '',
+      p.telefono || ''
+    ].filter((r, i, a) => r !== '' || (i > 0 && a[i - 1] !== '')).join('\n');
+
+    app.innerHTML = `
+    <div class="panel no-print">
+      <div class="row between">
+        <a class="btn" href="#/servizio/${esc(s.id)}">← Torna al servizio</a>
+        <div class="row wrap">
+          <button type="button" class="btn primary" onclick="window.print()">🖨️ Stampa / Salva PDF</button>
+          <button type="button" class="btn" id="btnFattSdi">📋 Copia dati per SDI</button>
+          <a class="btn" id="btnFattMail" href="#">✉️ Apri Email pronta</a>
+          ${ag?.telefono ? `<a class="btn" id="btnFattWa" target="_blank" rel="noopener" href="#">💬 Invia su WhatsApp</a>` : `<button type="button" class="btn" id="btnFattCopyWa">💬 Copia testo WhatsApp</button>`}
+        </div>
+      </div>
+      <div class="row wrap" style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);align-items:center">
+        <label class="f" style="margin:0;min-width:190px"><span>Tipo documento</span>
+          <select id="selTipoFatt">
+            <option value="cortesia" ${tipoDoc === 'cortesia' ? 'selected' : ''}>Fattura di cortesia</option>
+            <option value="proforma" ${tipoDoc === 'proforma' ? 'selected' : ''}>Avviso di parcella / Pro-forma</option>
+          </select>
+        </label>
+        <label class="f" style="margin:0;min-width:130px"><span>N° fattura</span><input id="inpFattNum" value="${esc(s.numFattura)}"></label>
+        <label class="f" style="margin:0;min-width:140px"><span>Data fattura</span><input id="inpFattData" type="date" value="${esc(s.dataFattura)}"></label>
+        ${totSpeseTour > 0 ? `<label class="chk" style="margin:14px 0 0"><input type="checkbox" id="chkFattSpese" ${includiSpese ? 'checked' : ''}> Includi spese tour (${eur(totSpeseTour)}, art. 15)</label>` : ''}
+        <span class="grow"></span>
+        ${s.stato !== 'fatturata' && s.stato !== 'pagata' ? `<button type="button" class="btn" id="btnSegnaFatt">✔ Segna come Fatturata</button>` : ''}
+        ${s.stato !== 'pagata' ? `<button type="button" class="btn primary" id="btnSegnaPag">💶 Segna come Pagata</button>` : `<span class="badge b-pagata">✔ Pagata${s.dataPagamento ? ' il ' + fmtData(s.dataPagamento) : ''}</span>`}
+      </div>
+    </div>
+
+    ${scaduta ? `<div class="panel warnbox no-print row between">
+      <span>⚠️ <b>Fattura scaduta il ${fmtData(scad)}</b> · Importo ${eur(c.ritenuta ? nettoDoc : totDoc)}</span>
+      <div class="row wrap">
+        ${ag?.email ? `<a class="btn primary small" id="btnSollMail" href="#">🔔 Sollecito via Email</a>` : ''}
+        ${ag?.telefono ? `<a class="btn small" id="btnSollWa" target="_blank" rel="noopener" href="#">🔔 Sollecito WhatsApp</a>` : ''}
+        <button type="button" class="btn small" id="btnSollCopy">📋 Copia sollecito</button>
+      </div>
+    </div>` : ''}
+
+    ${profiloIncompleto ? '<div class="panel warnbox no-print">Compila il tuo <a href="#/impostazioni">profilo</a> per avere intestazione, P.IVA e IBAN nella fattura.</div>' : ''}
+
+    <article class="doc">
+      <header class="doc-h">
+        <div>
+          <h1>${esc(p.nome || 'Nome Guida')}</h1>
+          <div>Guida turistica abilitata${p.tesserino ? ' · Tesserino n. ' + esc(p.tesserino) : ''}</div>
+          <div>${[p.piva && 'P.IVA ' + esc(p.piva), p.cf && 'C.F. ' + esc(p.cf)].filter(Boolean).join(' · ')}</div>
+          <div>${[esc(p.telefono), esc(p.email)].filter(Boolean).join(' · ')}</div>
+        </div>
+        <div class="right">
+          <h2>${titoloDoc}</h2>
+          <div>N. <b>${esc(s.numFattura)}</b></div>
+          <div>del ${fmtData(s.dataFattura)}</div>
+        </div>
+      </header>
+      <section class="doc-to">
+        <div class="muted">Spett.le</div>
+        <b>${esc(ag?.nome || '—')}</b>
+        ${ag?.referente ? `<div>c.a. ${esc(ag.referente)}</div>` : ''}
+        ${ag?.piva ? `<div>P.IVA / Cod. SDI: <b>${esc(ag.piva)}</b></div>` : ''}
+        ${s.rifAgenzia ? `<div>Vs. rif.: ${esc(s.rifAgenzia)}</div>` : ''}
+      </section>
+      <section>
+        <h3>Dettaglio prestazione</h3>
+        <table class="kv">
+          <tr><td>Servizio</td><td>${esc(s.titolo || 'Servizio di visita guidata')}</td></tr>
+          <tr><td>Data e orario</td><td>${fmtData(s.data)} · ${esc(s.ora)}–${oraFine(s)} (${s.durata === 'intera' ? 'giornata intera' : 'mezza giornata'}${num(s.oreExtra) ? ` + ${s.oreExtra}h extra` : ''})</td></tr>
+          <tr><td>Gruppo</td><td>${s.pax || '—'} pax · Lingua ${esc(s.lingua)}</td></tr>
+          ${s.tappe?.length ? `<tr><td>Itinerario</td><td>${esc(percorsoTesto(s))}</td></tr>` : ''}
+        </table>
+      </section>
+      <section>
+        <table class="tot doc-tot">
+          <tr><td>Servizio guida – ${s.durata === 'intera' ? 'giornata intera' : 'mezza giornata'}</td><td>${eur(c.base)}</td></tr>
+          ${c.extra ? `<tr><td>Ore aggiuntive (${s.oreExtra})</td><td>${eur(c.extra)}</td></tr>` : ''}
+          ${c.lingua ? `<tr><td>Supplemento lingua ${esc(s.lingua)}</td><td>${eur(c.lingua)}</td></tr>` : ''}
+          ${c.festivo ? `<tr><td>Maggiorazione festiva</td><td>${eur(c.festivo)}</td></tr>` : ''}
+          ${s.isPenale ? `<tr><td>Applicazione penale cancellazione (${c.pctPenale}%)</td><td>${eur(c.guida - c.guidaPiena)}</td></tr>` : ''}
+          ${c.whispers ? `<tr><td>Noleggio radioguide (whispers)</td><td>${eur(c.whispers)}</td></tr>` : ''}
+          ${s.ingressiInclusi && !s.isPenale ? `<tr><td>Biglietti d'ingresso (${s.pax} pax)</td><td>${eur(c.ingressi)}</td></tr>` : ''}
+          ${haPrezzoManuale(s) && num(s.prezzoManuale) !== c.calcolato ? `<tr><td>Adeguamento prezzo concordato</td><td>${eur(c.imponibile - c.calcolato)}</td></tr>` : ''}
+          ${c.iva ? `<tr><td>IVA (${c.ivaPct}%)</td><td>${eur(c.iva)}</td></tr>` : ''}
+          ${c.bollo ? `<tr><td>Imposta di bollo virtuale</td><td>${eur(c.bollo)}</td></tr>` : ''}
+          ${includiSpese ? speseTour.map(x => `<tr><td>Rimborso spese anticipate (art. 15 DPR 633/72): ${esc(x.desc)}</td><td>${eur(x.importo)}</td></tr>`).join('') : ''}
+          <tr class="big"><td>TOTALE DOCUMENTO</td><td>${eur(totDoc)}</td></tr>
+          ${c.ritenuta ? `<tr><td>Ritenuta d'acconto (${c.ritenutaPct}%)</td><td>−${eur(c.ritenuta)}</td></tr><tr class="big"><td>NETTO A PAGARE</td><td>${eur(nettoDoc)}</td></tr>` : ''}
+        </table>
+        <p class="small muted">${
+          c.regime === 'forfettario'
+            ? 'Operazione effettuata ai sensi dell'art. 1, commi 54-89, L. 190/2014 (Regime forfettario) – franchigia da IVA e non soggetta a ritenuta d'acconto.' + (c.imponibile > 77.47 ? ' Imposta di bollo da € 2,00 assolta in modo virtuale ai sensi del DM 17/06/2014.' : '')
+            : c.regime === 'ritenuta'
+              ? 'Prestazione soggetta a ritenuta d'acconto.' + (c.imponibile > 77.47 ? ' Imposta di bollo da € 2,00 ove dovuta.' : '')
+              : 'Importi con IVA ordinaria come da riepilogo.'
+        }</p>
+        <p class="small muted">${tipoDoc === 'proforma'
+          ? 'Il presente documento non costituisce fattura fiscale ai sensi dell'art. 21 DPR 633/72. La fattura elettronica verrà emessa al ricevimento del pagamento.'
+          : 'Copia di cortesia priva di valenza fiscale ai sensi dell'art. 21 DPR 633/72. L'originale elettronico è trasmesso tramite Sistema di Interscambio (SDI).'
+        }</p>
+      </section>
+      <section class="small" style="margin-top:14px;padding-top:10px;border-top:1px solid var(--line)">
+        <h4>Modalità di pagamento</h4>
+        ${scad ? `<div>Scadenza pagamento: <b>${fmtData(scad)}</b></div>` : ''}
+        ${p.iban ? `<div>Bonifico bancario su IBAN: <b>${esc(p.iban)}</b>${p.nome ? ` (Intestato a ${esc(p.nome)})` : ''}</div>` : ''}
+        <div>Causale consigliata: <b>${esc(causale)}</b></div>
+      </section>
+    </article>`;
+
+    $('#selTipoFatt').onchange = e => { tipoDoc = e.target.value; s.tipoFattura = tipoDoc; save(); draw(); };
+    $('#inpFattNum').onchange = e => { s.numFattura = e.target.value.trim(); save(); draw(); };
+    $('#inpFattData').onchange = e => { s.dataFattura = e.target.value; save(); draw(); };
+    $('#chkFattSpese')?.addEventListener('change', e => { includiSpese = e.target.checked; s.includiSpeseFattura = includiSpese; save(); draw(); });
+
+    $('#btnFattSdi').onclick = async () => {
+      const t = testoSdi();
+      try { await navigator.clipboard.writeText(t); toast('📋 Dati SDI copiati negli appunti'); }
+      catch { prompt('Copia i dati SDI:', t); }
+    };
+    $('#btnFattMail').onclick = e => {
+      const subj = `${tipoDoc === 'proforma' ? 'Avviso di parcella' : 'Fattura di cortesia'} n. ${s.numFattura} – ${s.titolo || 'Servizio guida'} ${fmtData(s.data)}`;
+      e.currentTarget.href = `mailto:${encodeURIComponent(ag?.email || '')}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(testoEmail())}`;
+    };
+    $('#btnFattWa')?.addEventListener('click', e => {
+      e.currentTarget.href = waLink(ag.telefono, testoWa());
+    });
+    $('#btnFattCopyWa')?.addEventListener('click', async () => {
+      const t = testoWa();
+      try { await navigator.clipboard.writeText(t); toast('💬 Testo copiato per WhatsApp'); }
+      catch { prompt('Copia il testo:', t); }
+    });
+    $('#btnSegnaFatt')?.addEventListener('click', () => {
+      s.stato = 'fatturata';
+      if (!s.dataFattura) s.dataFattura = oggiISO();
+      s.aggiornato = new Date().toISOString();
+      save(); toast('Segnato come Fatturata ✔'); draw();
+    });
+    $('#btnSegnaPag')?.addEventListener('click', () => {
+      s.stato = 'pagata';
+      if (!s.dataPagamento) s.dataPagamento = oggiISO();
+      s.aggiornato = new Date().toISOString();
+      save(); toast('Segnato come Pagata 💶'); draw();
+    });
+    $('#btnSollMail')?.addEventListener('click', e => {
+      const subj = `Sollecito cortese pagamento fattura n. ${s.numFattura} del ${fmtData(s.dataFattura)}`;
+      e.currentTarget.href = `mailto:${encodeURIComponent(ag.email)}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(testoSollecito())}`;
+    });
+    $('#btnSollWa')?.addEventListener('click', e => {
+      e.currentTarget.href = waLink(ag.telefono, testoSollecito());
+    });
+    $('#btnSollCopy')?.addEventListener('click', async () => {
+      const t = testoSollecito();
+      try { await navigator.clipboard.writeText(t); toast('🔔 Testo sollecito copiato'); }
+      catch { prompt('Copia il sollecito:', t); }
+    });
+  };
+  draw();
 }
 
 // ---------- Agenda mensile ----------
@@ -1435,7 +1690,7 @@ function vImpostazioni() {
       <button class="btn" type="button" id="btnForceUpdate">🔄 Aggiorna versione app</button>
       <button class="btn danger" id="btnReset">Cancella tutti i dati</button>
     </div>
-    <p class="muted small">Versione app: <b>v21</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
+    <p class="muted small">Versione app: <b>v22</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
   </section>`;
 
   $('#fProf').addEventListener('submit', e => {

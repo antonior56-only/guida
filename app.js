@@ -373,7 +373,7 @@ function caricaEsempio() {
 
 // ---------- Elenco richieste ----------
 let richiestePassatiOn = true;
-function vRichieste(filtro) {
+function vRichieste(filtro, { keepQ = '', keepAg = '' } = {}) {
   const f = filtro || 'tutte';
   app.innerHTML = `
     <div class="panel">
@@ -389,6 +389,8 @@ function vRichieste(filtro) {
     <div id="out"></div>`;
   const out = $('#out');
   $('#fPassati').checked = richiestePassatiOn;
+  if (keepQ) $('#q').value = keepQ;
+  if (keepAg && db.agenzie.some(a => a.id === keepAg)) $('#fAg').value = keepAg;
   if (filtroAgenziaPendente && db.agenzie.some(a => a.id === filtroAgenziaPendente)) {
     $('#fAg').value = filtroAgenziaPendente;
     $('#fPassati').checked = true;
@@ -415,19 +417,21 @@ function vRichieste(filtro) {
       if (nuovoStato === 'pagata' && !sv.dataPagamento) sv.dataPagamento = oggiISO();
       if (nuovoStato === 'fatturata' && !sv.dataFattura) sv.dataFattura = oggiISO();
       sv.aggiornato = new Date().toISOString();
-      if (save() === false) { vRichieste(f); return; }
+      const keep = { keepQ: $('#q').value, keepAg: $('#fAg').value };
+      if (save() === false) { vRichieste(f, keep); return; }
       toast(`Stato aggiornato: ${statoLabel(nuovoStato)}`);
-      vRichieste(f);
+      vRichieste(f, keep);
     }));
     $$('[data-del-serv]', out).forEach(btn => btn.addEventListener('click', () => {
       const idDel = btn.dataset.delServ;
       const sv = db.servizi.find(x => x.id === idDel);
       if (!sv) return;
       if (!confirm(`Eliminare definitivamente il servizio del ${fmtData(sv.data)} (${agenzia(sv.agenziaId)?.nome || sv.titolo || 'senza agenzia'})?`)) return;
+      const keep = { keepQ: $('#q').value, keepAg: $('#fAg').value };
       db.servizi = db.servizi.filter(x => x.id !== idDel);
       if (save() === false) return;
       toast('Servizio eliminato');
-      vRichieste(f);
+      vRichieste(f, keep);
     }));
   };
   $('#q').oninput = draw;
@@ -903,7 +907,7 @@ function vServizio(id) {
   $('#btnDup')?.addEventListener('click', () => {
     const base = { ...structuredClone(s), ...structuredClone(read()) };
     const copia = {
-      ...base, id: uid(), stato: 'nuova', numPrev: '', dataPrev: '', numFattura: '', dataFattura: '', dataPagamento: '',
+      ...base, id: uid(), stato: 'nuova', numPrev: '', dataPrev: '', numFattura: '', dataFattura: '', dataPagamento: '', tipoFattura: undefined, includiSpeseFattura: undefined,
       tour: undefined, tappePrePioggia: undefined, aggiornato: undefined, isPenale: false,
       slots: Object.fromEntries(Object.entries(base.slots || {}).map(([k, v]) => [k, { ora: v?.ora || '' }]).filter(([, v]) => v.ora)),
       appuntiAI: structuredClone(s.appuntiAI || []),
@@ -1052,14 +1056,12 @@ function vFattura(id) {
   const s = db.servizi.find(x => x.id === id);
   if (!s) { app.innerHTML = '<p class="panel">Servizio non trovato.</p>'; return; }
   db.seqFatt ??= 1;
-  if (!s.numFattura) {
-    s.numFattura = `${new Date().getFullYear()}/${String(db.seqFatt++).padStart(3, '0')}`;
+  const numBozza = () => s.numFattura || `${new Date().getFullYear()}/${String(db.seqFatt).padStart(3, '0')}`;
+  const dataBozza = () => s.dataFattura || oggiISO();
+  const assegnaProgressivo = () => {
+    if (!s.numFattura) s.numFattura = `${new Date().getFullYear()}/${String(db.seqFatt++).padStart(3, '0')}`;
     if (!s.dataFattura) s.dataFattura = oggiISO();
-    save();
-  } else if (!s.dataFattura) {
-    s.dataFattura = oggiISO();
-    save();
-  }
+  };
   const p = db.profilo, ag = agenzia(s.agenziaId), c = calcola(s);
   const speseTour = (s.tour?.spese || []).filter(x => num(x.importo) > 0);
   const totSpeseTour = speseTour.reduce((a, x) => a + num(x.importo), 0);
@@ -1070,19 +1072,21 @@ function vFattura(id) {
   let includiSpese = s.includiSpeseFattura === true && totSpeseTour > 0;
 
   const draw = () => {
-    const scad = scadenzaPagamento(s);
+    const numF = numBozza();
+    const dataF = dataBozza();
+    const scad = scadenzaPagamento({ ...s, dataFattura: dataF });
     const scaduta = Boolean(s.stato === 'fatturata' && scad && scad < oggi);
     const rimborso = includiSpese ? totSpeseTour : 0;
     const totDoc = c.totale + rimborso;
     const nettoDoc = c.netto + rimborso;
     const titoloDoc = tipoDoc === 'proforma' ? 'AVVISO DI PARCELLA / PRO-FORMA' : 'FATTURA DI CORTESIA';
-    const causale = `${tipoDoc === 'proforma' ? 'Pro-forma' : 'Fattura'} n. ${s.numFattura} del ${fmtData(s.dataFattura)} - ${s.titolo || 'Servizio guida'}${s.rifAgenzia ? ' (rif. ' + s.rifAgenzia + ')' : ''}`;
+    const causale = `${tipoDoc === 'proforma' ? 'Pro-forma' : 'Fattura'} n. ${numF} del ${fmtData(dataF)} - ${s.titolo || 'Servizio guida'}${s.rifAgenzia ? ' (rif. ' + s.rifAgenzia + ')' : ''}`;
     const descRiga = `Servizio di visita guidata del ${fmtData(s.data)} (${s.ora}–${oraFine(s)})${s.titolo ? ' – ' + s.titolo : ''}${s.pax ? `, ${s.pax} pax` : ''}${s.lingua ? `, lingua ${s.lingua}` : ''}${s.rifAgenzia ? ` [Rif. ${s.rifAgenzia}]` : ''}`;
 
     const testoEmail = () => [
       `Gentile ${ag?.referente || ag?.nome || 'Cliente'},`,
       '',
-      `in allegato trasmettiamo ${tipoDoc === 'proforma' ? 'l\'avviso di parcella / pro-forma' : 'la copia di cortesia della fattura'} n. ${s.numFattura} del ${fmtData(s.dataFattura)} relativa al servizio del ${fmtData(s.data)}${s.rifAgenzia ? ' (Vs. rif. ' + s.rifAgenzia + ')' : ''}.`,
+      `in allegato trasmettiamo ${tipoDoc === 'proforma' ? 'l\'avviso di parcella / pro-forma' : 'la copia di cortesia della fattura'} n. ${numF} del ${fmtData(dataF)} relativa al servizio del ${fmtData(s.data)}${s.rifAgenzia ? ' (Vs. rif. ' + s.rifAgenzia + ')' : ''}.`,
       tipoDoc === 'cortesia' ? 'La fattura elettronica ufficiale è stata / verrà trasmessa tramite Sistema di Interscambio (SDI).' : '',
       '',
       `Importo da corrispondere: ${eur(c.ritenuta ? nettoDoc : totDoc)}`,
@@ -1096,7 +1100,7 @@ function vFattura(id) {
     ].filter((r, i, a) => r !== '' || (i > 0 && a[i - 1] !== '')).join('\n');
 
     const testoWa = () => [
-      `🧾 ${tipoDoc === 'proforma' ? 'Pro-forma' : 'Fattura'} n. ${s.numFattura} del ${fmtData(s.dataFattura)}`,
+      `🧾 ${tipoDoc === 'proforma' ? 'Pro-forma' : 'Fattura'} n. ${numF} del ${fmtData(dataF)}`,
       `📅 Servizio: ${fmtData(s.data)} – ${s.titolo || percorsoTesto(s) || 'Visita guidata'}${s.rifAgenzia ? ' (rif. ' + s.rifAgenzia + ')' : ''}`,
       `💶 Importo: ${eur(c.ritenuta ? nettoDoc : totDoc)}`,
       scad ? `⏳ Scadenza: ${fmtData(scad)}` : '',
@@ -1107,7 +1111,7 @@ function vFattura(id) {
 
     const testoSdi = () => [
       '=== DATI PER FATTURA ELETTRONICA (SDI) ===',
-      `Numero: ${s.numFattura} | Data: ${s.dataFattura}`,
+      `Numero: ${numF} | Data: ${dataF}`,
       `Cliente: ${ag?.nome || '—'}`,
       `P.IVA / SDI: ${ag?.piva || '—'}`,
       s.rifAgenzia ? `Rif. pratica / Ordine: ${s.rifAgenzia}` : '',
@@ -1134,7 +1138,7 @@ function vFattura(id) {
     const testoSollecito = () => [
       `Gentile ${ag?.referente || ag?.nome || 'Cliente'},`,
       '',
-      `con la presente segnaliamo cortesemente che risulta ancora in attesa di riscontro il pagamento della fattura n. ${s.numFattura} del ${fmtData(s.dataFattura)} (servizio del ${fmtData(s.data)}${s.rifAgenzia ? ', rif. ' + s.rifAgenzia : ''}), scaduta il ${fmtData(scad)}.`,
+      `con la presente segnaliamo cortesemente che risulta ancora in attesa di riscontro il pagamento della fattura n. ${numF} del ${fmtData(dataF)} (servizio del ${fmtData(s.data)}${s.rifAgenzia ? ', rif. ' + s.rifAgenzia : ''}), scaduta il ${fmtData(scad)}.`,
       '',
       `Importo dovuto: ${eur(c.ritenuta ? nettoDoc : totDoc)}`,
       p.iban ? `IBAN: ${p.iban}` : '',
@@ -1164,8 +1168,8 @@ function vFattura(id) {
             <option value="proforma" ${tipoDoc === 'proforma' ? 'selected' : ''}>Avviso di parcella / Pro-forma</option>
           </select>
         </label>
-        <label class="f" style="margin:0;min-width:130px"><span>N° fattura</span><input id="inpFattNum" value="${esc(s.numFattura)}"></label>
-        <label class="f" style="margin:0;min-width:140px"><span>Data fattura</span><input id="inpFattData" type="date" value="${esc(s.dataFattura)}"></label>
+        <label class="f" style="margin:0;min-width:130px"><span>N° fattura</span><input id="inpFattNum" value="${esc(numF)}"></label>
+        <label class="f" style="margin:0;min-width:140px"><span>Data fattura</span><input id="inpFattData" type="date" value="${esc(dataF)}"></label>
         ${totSpeseTour > 0 ? `<label class="chk" style="margin:14px 0 0"><input type="checkbox" id="chkFattSpese" ${includiSpese ? 'checked' : ''}> Includi spese tour (${eur(totSpeseTour)}, art. 15)</label>` : ''}
         <span class="grow"></span>
         ${s.stato !== 'fatturata' && s.stato !== 'pagata' ? `<button type="button" class="btn" id="btnSegnaFatt">✔ Segna come Fatturata</button>` : ''}
@@ -1194,8 +1198,8 @@ function vFattura(id) {
         </div>
         <div class="right">
           <h2>${titoloDoc}</h2>
-          <div>N. <b>${esc(s.numFattura)}</b></div>
-          <div>del ${fmtData(s.dataFattura)}</div>
+          <div>N. <b>${esc(numF)}</b></div>
+          <div>del ${fmtData(dataF)}</div>
         </div>
       </header>
       <section class="doc-to">
@@ -1261,8 +1265,8 @@ function vFattura(id) {
       catch { prompt('Copia i dati SDI:', t); }
     };
     $('#btnFattMail').onclick = e => {
-      const subj = `${tipoDoc === 'proforma' ? 'Avviso di parcella' : 'Fattura di cortesia'} n. ${s.numFattura} – ${s.titolo || 'Servizio guida'} ${fmtData(s.data)}`;
-      e.currentTarget.href = `mailto:${encodeURIComponent(ag?.email || '')}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(testoEmail())}`;
+      const subj = `${tipoDoc === 'proforma' ? 'Avviso di parcella' : 'Fattura di cortesia'} n. ${numF} – ${s.titolo || 'Servizio guida'} ${fmtData(s.data)}`;
+      e.currentTarget.href = `mailto:${String(ag?.email || '').trim()}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(testoEmail())}`;
     };
     $('#btnFattWa')?.addEventListener('click', e => {
       e.currentTarget.href = waLink(ag.telefono, testoWa());
@@ -1273,20 +1277,23 @@ function vFattura(id) {
       catch { prompt('Copia il testo:', t); }
     });
     $('#btnSegnaFatt')?.addEventListener('click', () => {
+      assegnaProgressivo();
       s.stato = 'fatturata';
-      if (!s.dataFattura) s.dataFattura = oggiISO();
       s.aggiornato = new Date().toISOString();
-      save(); toast('Segnato come Fatturata ✔'); draw();
+      if (save() === false) return;
+      toast('Segnato come Fatturata ✔'); draw();
     });
     $('#btnSegnaPag')?.addEventListener('click', () => {
+      assegnaProgressivo();
       s.stato = 'pagata';
       if (!s.dataPagamento) s.dataPagamento = oggiISO();
       s.aggiornato = new Date().toISOString();
-      save(); toast('Segnato come Pagata 💶'); draw();
+      if (save() === false) return;
+      toast('Segnato come Pagata 💶'); draw();
     });
     $('#btnSollMail')?.addEventListener('click', e => {
-      const subj = `Sollecito cortese pagamento fattura n. ${s.numFattura} del ${fmtData(s.dataFattura)}`;
-      e.currentTarget.href = `mailto:${encodeURIComponent(ag.email)}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(testoSollecito())}`;
+      const subj = `Sollecito cortese pagamento fattura n. ${numF} del ${fmtData(dataF)}`;
+      e.currentTarget.href = `mailto:${String(ag.email || '').trim()}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(testoSollecito())}`;
     });
     $('#btnSollWa')?.addEventListener('click', e => {
       e.currentTarget.href = waLink(ag.telefono, testoSollecito());
@@ -1690,7 +1697,7 @@ function vImpostazioni() {
       <button class="btn" type="button" id="btnForceUpdate">🔄 Aggiorna versione app</button>
       <button class="btn danger" id="btnReset">Cancella tutti i dati</button>
     </div>
-    <p class="muted small">Versione app: <b>v23</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
+    <p class="muted small">Versione app: <b>v24</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
   </section>`;
 
   $('#fProf').addEventListener('submit', e => {

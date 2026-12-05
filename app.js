@@ -370,15 +370,12 @@ function caricaEsempio() {
 let richiestePassatiOn = true;
 function vRichieste(filtro) {
   const f = filtro || 'tutte';
-  const oggi = oggiISO();
-  const nPassati = db.servizi.filter(s => s.data && s.data < oggi).length;
   app.innerHTML = `
     <div class="panel">
       <div class="row wrap filter-bar">
         <input id="q" type="search" placeholder="Cerca agenzia, luogo, riferimento, note…" class="grow">
         <select id="fAg" class="sel-auto"><option value="">Tutte le agenzie</option>${db.agenzie.map(a => `<option value="${esc(a.id)}">${esc(a.nome)}</option>`).join('')}</select>
         <label class="chk"><input type="checkbox" id="fPassati"> mostra passati</label>
-        <button type="button" class="btn small danger" id="btnDelPassati" ${nPassati ? '' : 'disabled'}>🗑 Elimina passati (${nPassati})</button>
       </div>
       <div class="chips">
         ${[['tutte', 'Tutte'], ...STATI.map(s => [s.k, s.l])].map(([k, l]) => `<a class="chip ${k === f ? 'on' : ''}" href="#/richieste/${k}">${l} <small>${k === 'tutte' ? db.servizi.length : db.servizi.filter(s => s.stato === k).length}</small></a>`).join('')}
@@ -415,16 +412,6 @@ function vRichieste(filtro) {
       vRichieste(f);
     }));
   };
-  $('#btnDelPassati')?.addEventListener('click', () => {
-    const oggiCur = oggiISO();
-    const daEliminare = db.servizi.filter(s => s.data && s.data < oggiCur);
-    if (!daEliminare.length) return;
-    if (!confirm(`Eliminare definitivamente tutte le ${daEliminare.length} richieste con data passata?`)) return;
-    db.servizi = db.servizi.filter(s => !s.data || s.data >= oggiCur);
-    if (save() === false) return;
-    toast(`Eliminate ${daEliminare.length} richieste passate`);
-    vRichieste(f);
-  });
   $('#q').oninput = draw;
   $('#fAg').onchange = draw;
   $('#fPassati').onchange = draw;
@@ -1432,7 +1419,7 @@ function vImpostazioni() {
       <button class="btn" type="button" id="btnForceUpdate">🔄 Aggiorna versione app</button>
       <button class="btn danger" id="btnReset">Cancella tutti i dati</button>
     </div>
-    <p class="muted small">Versione app: <b>v19</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
+    <p class="muted small">Versione app: <b>v20</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
   </section>`;
 
   $('#fProf').addEventListener('submit', e => {
@@ -1604,8 +1591,55 @@ function scarica(nome, contenuto, tipo) {
 
 // ---------- Avvio ----------
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') e.target.close(); });
+function mostraBannerAggiornamento(reg) {
+  if (document.getElementById('updateBanner')) return;
+  const bar = document.createElement('div');
+  bar.id = 'updateBanner';
+  bar.className = 'panel hint no-print';
+  bar.style.cssText = 'max-width:1240px;margin:10px auto 0;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#fff8ec;border-left:5px solid var(--terra)';
+  bar.innerHTML = `
+    <span>🆕 <b>È disponibile una nuova versione di GuidaPA.</b></span>
+    <div class="row">
+      <button type="button" class="btn primary small" id="btnApplyUpdate">🔄 Aggiorna ora</button>
+      <button type="button" class="btn small" id="btnDismissUpdate">Dopo</button>
+    </div>`;
+  const mainEl = document.getElementById('app');
+  if (mainEl && mainEl.parentNode) mainEl.parentNode.insertBefore(bar, mainEl);
+  else document.body.prepend(bar);
+
+  document.getElementById('btnDismissUpdate').onclick = () => bar.remove();
+  document.getElementById('btnApplyUpdate').onclick = () => {
+    const btn = document.getElementById('btnApplyUpdate');
+    btn.disabled = true;
+    btn.textContent = '⏳ Aggiornamento…';
+    if (reg?.waiting) {
+      reg.waiting.postMessage('SKIP_WAITING');
+    } else {
+      location.reload();
+    }
+  };
+}
+
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-  navigator.serviceWorker.register('sw.js').then(reg => reg.update()).catch(() => {});
+  let swReloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (swReloading) return;
+    swReloading = true;
+    location.reload();
+  });
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    if (reg.waiting) mostraBannerAggiornamento(reg);
+    reg.addEventListener('updatefound', () => {
+      const nw = reg.installing;
+      if (!nw) return;
+      nw.addEventListener('statechange', () => {
+        if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+          mostraBannerAggiornamento(reg);
+        }
+      });
+    });
+    reg.update().catch(() => {});
+  }).catch(() => {});
 }
 document.addEventListener('DOMContentLoaded', () => {
   $('#cloudBtn')?.addEventListener('click', async () => {

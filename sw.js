@@ -1,5 +1,5 @@
 // Service worker: rende i file dell'app utilizzabili offline quando pubblicata su GitHub Pages / HTTPS.
-const CACHE = 'guidapa-v19';
+const CACHE = 'guidapa-v20';
 const FILES = [
   './',
   './index.html',
@@ -24,9 +24,12 @@ self.addEventListener('install', e =>
   e.waitUntil(
     caches.open(CACHE)
       .then(c => Promise.allSettled(FILES.map(f => c.add(new Request(f, { cache: 'reload' })))))
-      .then(() => self.skipWaiting())
   )
 );
+
+self.addEventListener('message', e => {
+  if (e.data === 'SKIP_WAITING') self.skipWaiting();
+});
 
 self.addEventListener('activate', e =>
   e.waitUntil(

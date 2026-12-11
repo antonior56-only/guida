@@ -378,6 +378,9 @@ body.guest-mode .topbar, body.guest-mode .tabs { display: none !important; }
   .no-print, .topbar, .tabs { display: none !important; }
   body { background: #fff; font-size: 14px; }
   body:has(dialog[open]) { overflow: visible !important; }
+  body:has(dialog[open]) > main { display: none !important; }
+  dialog[open] { position: static !important; max-width: none !important; max-height: none !important; width: 100% !important; border: none !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; overflow: visible !important; }
+  dialog[open] #modalBody { max-height: none !important; overflow: visible !important; padding: 0 !important; }
   dialog:not([open]) { display: none !important; }
   main { padding: 0 !important; max-width: none; }
   .doc { border: none; padding: 0 !important; box-shadow: none; max-width: none; }

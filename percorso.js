@@ -447,3 +447,40 @@ function avvisiDataCritica(dataISO, tappeIds = []) {
   }
   return av;
 }
+
+// ---------- Modalità Crociera ("Tutti a bordo") e Soglie Radioguide ----------
+function calcolaRientroCrociera(s, puntoAttualeCoord = null) {
+  const raw = String(s?.tuttiABordo || '').trim();
+  if (!raw) return null;
+  const porto = LUOGHI_INCONTRO.find(l => /porto di palermo/i.test(l.nome))
+    || { lat: 38.1275, lng: 13.3635, nome: 'Porto di Palermo – Stazione Marittima' };
+  const tappeValide = (s.tappe || []).map(sito).filter(Boolean);
+  const origine = puntoAttualeCoord || (tappeValide.length ? tappeValide[tappeValide.length - 1] : risolviPuntoIncontro(s));
+  const spost = origine ? stimaSpostamento(origine, porto) : { min: 20, mezzo: '🚌', km: null };
+  const margineVarchi = Math.max(0, numOr(s.margineBordo, 20));
+  let bordoMin = minuti(raw);
+  if (bordoMin < minuti(s.ora || '09:00')) bordoMin += 1440;
+  const arrivoPortoMax = bordoMin - margineVarchi;
+  const partenzaMax = arrivoPortoMax - spost.min;
+  return {
+    tuttiABordo: raw,
+    bordoMin,
+    margineVarchi,
+    spost,
+    arrivoPortoMax,
+    partenzaMax,
+    origineNome: origine?.nome || 'ultima tappa'
+  };
+}
+
+function avvisoObbligoWhispers(s) {
+  if (!s || s.isPenale) return '';
+  const pax = num(s.pax);
+  if (pax < 10 || (s.whispers && s.whispers !== 'nessuno')) return '';
+  const soglia10 = new Set(['monreale', 'normanni', 'cattedrale', 'duomocefalu']);
+  const soglia15 = new Set(['martorana', 'gesu', 'santacaterina', 'sanlorenzo', 'santacita', 'cappuccini', 'abatellis', 'salinas']);
+  const colpiti = (s.tappe || []).filter(id => (pax >= 10 && soglia10.has(id)) || (pax >= 15 && soglia15.has(id)));
+  if (!colpiti.length) return '';
+  const nomi = colpiti.map(id => sito(id)?.nome || id).join(', ');
+  return `🎧 <b>Radioguide richieste (${pax} pax)</b>: auricolari obbligatori o richiesti per gruppi in <b>${esc(nomi)}</b> (attualmente impostate su "Non previste").`;
+}

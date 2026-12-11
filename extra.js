@@ -40,6 +40,7 @@ Schema JSON richiesto (usa "" o [] se un dato non è presente nel testo):
   "autista": "",
   "telAutista": "",
   "orarioLimite": "HH:MM",
+  "tuttiABordo": "HH:MM",
   "whispers": "nessuno|agenzia|noleggio|propri",
   "esigenze": "",
   "note": ""
@@ -67,22 +68,85 @@ ${raw}
   return obj;
 }
 
-// ---------- 2. Messaggi di riconferma "Vigilia del tour" ----------
-function messaggioVigiliaCapogruppo(s) {
+// ---------- 2. Messaggi di riconferma "Vigilia del tour" + Promemoria Dress Code / Controlli ----------
+function rilevaFlagsPratici(s) {
+  const ids = s?.tappe || [];
+  const sitiObj = ids.map(sito).filter(Boolean);
+  const sacroRe = /cattedrale|duomo|chiesa|cappella|oratorio|monastero|santuario|catacombe|chiostro/i;
+  const dress = sitiObj.some(t => sacroRe.test(t.nome)) || ids.some(id => ['normanni', 'cattedrale', 'monreale', 'duomocefalu', 'martorana', 'gesu', 'santacaterina'].includes(id));
+  const security = ids.includes('normanni');
+  const docs = num(s?.paxGratuiti) > 0 || num(s?.paxRidotti) > 0 || /scuol|school|student|liceo|istituto|under\s*18|ridott/i.test([s?.esigenze, s?.note, s?.titolo].filter(Boolean).join(' '));
+  return { dress, security, docs };
+}
+
+function testiPromemoriaLingua(flags, lingua = 'Italiano') {
+  if (!flags || (!flags.dress && !flags.security && !flags.docs)) return [];
+  const dict = {
+    Italiano: {
+      dress: '👗 Luoghi sacri: è richiesto un abbigliamento consono (spalle e ginocchia coperte; evitare canottiere e pantaloncini corti).',
+      security: '🛃 Palazzo dei Normanni: previsti controlli con metal detector (non portare coltellini, forbici, bottiglie di vetro o zaini ingombranti).',
+      docs: '🪪 Biglietti ridotti/gratuiti: portare documento d\'identità (e per le scuole elenco nominativo su carta intestata dell\'istituto).'
+    },
+    Inglese: {
+      dress: '👗 Sacred sites dress code: shoulders and knees must be covered inside cathedrals and churches (please bring a scarf/shawl if needed).',
+      security: '🛃 Royal Palace (Palazzo dei Normanni): airport-style metal detector check at entrance (no pocket knives, scissors, glass bottles or large backpacks).',
+      docs: '🪪 Reduced/free tickets: please bring valid ID cards (for school groups, official student list on school letterhead).'
+    },
+    Francese: {
+      dress: '👗 Tenue lieux sacrés : épaules et genoux couverts obligatoires dans les cathédrales et églises (prévoir un foulard/châle si besoin).',
+      security: '🛃 Palais des Normands : contrôle par portique de sécurité à l\'entrée (pas de canifs, ciseaux, bouteilles en verre ni gros sacs à dos).',
+      docs: '🪪 Billets réduits/gratuits : merci d\'apporter une pièce d\'identité (et liste officielle de l\'établissement pour les groupes scolaires).'
+    },
+    Tedesco: {
+      dress: '👗 Kleiderordnung Kirchen/Dom: Schultern und Knie müssen bedeckt sein (bitte ggf. ein Tuch mitbringen).',
+      security: '🛃 Normannenpalast: Sicherheitskontrolle mit Metalldetektor am Eingang (keine Taschenmesser, Scheren, Glasflaschen oder große Rucksäcke).',
+      docs: '🪪 Ermäßigte/freie Tickets: bitte gültigen Ausweis mitbringen (bei Schulklassen offizielle Teilnehmerliste der Schule).'
+    },
+    Spagnolo: {
+      dress: '👗 Código de vestimenta en templos: hombros y rodillas cubiertos en catedrales e iglesias (traer chal o pañuelo si es necesario).',
+      security: '🛃 Palacio de los Normandos: control de seguridad con arco detector de metales (sin navajas, tijeras, botellas de vidrio ni mochilas grandes).',
+      docs: '🪪 Entradas reducidas/gratuitas: traer documento de identidad válido (grupos escolares: lista oficial sellada por el centro).'
+    },
+    Portoghese: {
+      dress: '👗 Código de vestimenta em igrejas/catedrais: ombros e joelhos cobertos (traga um lenço/xale se necessário).',
+      security: '🛃 Palácio dos Normandos: controlo de segurança com detetor de metais (sem canivetes, tesouras, garrafas de vidro ou mochilas grandes).',
+      docs: '🪪 Bilhetes reduzidos/gratuitos: trazer documento de identificação válido (grupos escolares: lista oficial da escola).'
+    }
+  };
+  const T = dict[lingua] || dict.Inglese;
+  const out = [];
+  if (flags.dress) out.push(T.dress);
+  if (flags.security) out.push(T.security);
+  if (flags.docs) out.push(T.docs);
+  return out;
+}
+
+function messaggioVigiliaCapogruppo(s, includiPromemoria = true) {
   const p = db.profilo;
   const firma = [p.nome || 'La vostra guida', p.telefono].filter(Boolean).join(' · ');
   const luogo = s.puntoIncontro || 'il punto concordato';
   const dataIt = fmtData(s.data);
   const ora = s.ora || '09:00';
   const templates = {
-    Inglese: `Hello${s.contatto ? ' ' + s.contatto : ''}! I am ${p.nome || 'your licensed tour guide'} for tomorrow's tour (${s.data}, ${ora}). I confirm our meeting at ${ora} at: ${luogo}. Looking forward to meeting you and the group! Best regards, ${firma}`,
-    Francese: `Bonjour${s.contatto ? ' ' + s.contatto : ''} ! Je suis ${p.nome || 'votre guide conférencier'} pour la visite de demain (${s.data} à ${ora}). Je vous confirme notre rendez-vous à ${ora} à : ${luogo}. Au plaisir de vous rencontrer ! Cordialement, ${firma}`,
-    Tedesco: `Guten Tag${s.contatto ? ' ' + s.contatto : ''}! Ich bin ${p.nome || 'Ihre Reiseleitung'} für die morgige Führung (${s.data}, ${ora} Uhr). Ich bestätige unseren Treffpunkt um ${ora} Uhr in: ${luogo}. Ich freue mich auf Sie und die Gruppe! Mit freundlichen Grüßen, ${firma}`,
-    Spagnolo: `¡Hola${s.contatto ? ' ' + s.contatto : ''}! Soy ${p.nome || 'su guía oficial'} para la visita de mañana (${s.data}, ${ora}). Confirmo nuestro encuentro a las ${ora} en: ${luogo}. ¡Hasta mañana! Un saludo, ${firma}`,
-    Portoghese: `Olá${s.contatto ? ' ' + s.contatto : ''}! Sou ${p.nome || 'o seu guia de turismo'} para o passeio de amanhã (${s.data}, ${ora}). Confirmo o nosso encontro às ${ora} em: ${luogo}. Até amanhã! Cumprimentos, ${firma}`,
-    Italiano: `Buonasera${s.contatto ? ' ' + s.contatto : ''}! Sono ${p.nome || 'la guida turistica'} per la visita di domani (${dataIt}). Confermo il nostro incontro alle ore ${ora} presso: ${luogo}. A domani! ${firma}`
+    Inglese: `Hello${s.contatto ? ' ' + s.contatto : ''}! I am ${p.nome || 'your licensed tour guide'} for tomorrow's tour (${s.data}, ${ora}). I confirm our meeting at ${ora} at: ${luogo}.`,
+    Francese: `Bonjour${s.contatto ? ' ' + s.contatto : ''} ! Je suis ${p.nome || 'votre guide conférencier'} pour la visite de demain (${s.data} à ${ora}). Je vous confirme notre rendez-vous à ${ora} à : ${luogo}.`,
+    Tedesco: `Guten Tag${s.contatto ? ' ' + s.contatto : ''}! Ich bin ${p.nome || 'Ihre Reiseleitung'} für die morgige Führung (${s.data}, ${ora} Uhr). Ich bestätige unseren Treffpunkt um ${ora} Uhr in: ${luogo}.`,
+    Spagnolo: `¡Hola${s.contatto ? ' ' + s.contatto : ''}! Soy ${p.nome || 'su guía oficial'} para la visita de mañana (${s.data}, ${ora}). Confirmo nuestro encuentro a las ${ora} en: ${luogo}.`,
+    Portoghese: `Olá${s.contatto ? ' ' + s.contatto : ''}! Sou ${p.nome || 'o seu guia de turismo'} para o passeio de amanhã (${s.data}, ${ora}). Confirmo o nosso encontro às ${ora} em: ${luogo}.`,
+    Italiano: `Buonasera${s.contatto ? ' ' + s.contatto : ''}! Sono ${p.nome || 'la guida turistica'} per la visita di domani (${dataIt}). Confermo il nostro incontro alle ore ${ora} presso: ${luogo}.`
   };
-  return templates[s.lingua] || templates.Italiano;
+  const chiusure = {
+    Inglese: `Looking forward to meeting you and the group! Best regards, ${firma}`,
+    Francese: `Au plaisir de vous rencontrer ! Cordialement, ${firma}`,
+    Tedesco: `Ich freue mich auf Sie und die Gruppe! Mit freundlichen Grüßen, ${firma}`,
+    Spagnolo: `¡Hasta mañana! Un saludo, ${firma}`,
+    Portoghese: `Até amanhã! Cumprimentos, ${firma}`,
+    Italiano: `A domani! ${firma}`
+  };
+  const base = templates[s.lingua] || templates.Italiano;
+  const saluto = chiusure[s.lingua] || chiusure.Italiano;
+  const tips = includiPromemoria ? testiPromemoriaLingua(rilevaFlagsPratici(s), s.lingua || 'Italiano') : [];
+  return tips.length ? `${base}\n\n${tips.join('\n')}\n\n${saluto}` : `${base} ${saluto}`;
 }
 
 function messaggioVigiliaAutista(s) {
@@ -106,7 +170,9 @@ function apriModaleVigilia(servizioId) {
   const s = typeof servizioId === 'object' ? servizioId : db.servizi.find(x => x.id === servizioId);
   if (!s) return;
   const ag = agenzia(s.agenziaId);
-  const msgTl = messaggioVigiliaCapogruppo(s);
+  const flags = rilevaFlagsPratici(s);
+  const haTips = Boolean(flags.dress || flags.security || flags.docs);
+  const msgTl = messaggioVigiliaCapogruppo(s, true);
   const msgBus = messaggioVigiliaAutista(s);
   const msgAg = messaggioVigiliaAgenzia(s);
 
@@ -120,7 +186,8 @@ function apriModaleVigilia(servizioId) {
 
     <fieldset>
       <legend>👤 Capogruppo / Tour Leader (${esc(s.lingua)}) ${s.contatto ? '· ' + esc(s.contatto) : ''}</legend>
-      <textarea id="vigTlTxt" rows="4">${esc(msgTl)}</textarea>
+      ${haTips ? `<label class="chk small" style="margin-bottom:6px"><input type="checkbox" id="vigIncTips" checked> Includi promemoria pratici (dress code chiese / metal detector / documenti)</label>` : ''}
+      <textarea id="vigTlTxt" rows="${haTips ? 6 : 4}">${esc(msgTl)}</textarea>
       <div class="row wrap" style="margin-top:6px">
         ${s.telContatto ? `<a class="btn primary small" target="_blank" id="vigTlWa" href="#">📤 Invia su WhatsApp (${esc(s.telContatto)})</a>` : '<span class="small muted">Nessun telefono capogruppo inserito</span>'}
         <button type="button" class="btn small" data-copy="vigTlTxt">📋 Copia testo</button>
@@ -147,6 +214,9 @@ function apriModaleVigilia(servizioId) {
 
   dlg.showModal();
   $('#vigClose', dlg).onclick = () => dlg.close();
+  $('#vigIncTips', dlg)?.addEventListener('change', e => {
+    $('#vigTlTxt', dlg).value = messaggioVigiliaCapogruppo(s, e.target.checked);
+  });
   $$('[data-copy]', dlg).forEach(b => b.onclick = async () => {
     const txt = document.getElementById(b.dataset.copy).value;
     try { await navigator.clipboard.writeText(txt); toast('Messaggio copiato'); } catch {}
@@ -391,4 +461,337 @@ function vStatistiche(annoParam) {
         ${topSiti.length ? `<table class="tot">${topSiti.map(([id, n], i) => `<tr><td>${i + 1}. ${esc(sito(id)?.nome || id)}</td><td><b>${n}</b></td></tr>`).join('')}</table>` : '<p class="muted">Nessun dato</p>'}
       </section>
     </div>`;
+}
+
+// ---------- 6. Esportazione Calendario (.ics – Google / Apple / Outlook) ----------
+function icsEscape(str) {
+  return String(str ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,')
+    .replace(/\r?\n/g, '\\n');
+}
+
+function icsDataOraLocale(dataISO, minTot) {
+  const giorniExtra = Math.floor(minTot / 1440);
+  const dEff = giorniExtra ? addDays(dataISO, giorniExtra) : dataISO;
+  const m = ((Math.round(minTot) % 1440) + 1440) % 1440;
+  const hh = String(Math.floor(m / 60)).padStart(2, '0');
+  const mm = String(m % 60).padStart(2, '0');
+  return `${dEff.replace(/-/g, '')}T${hh}${mm}00`;
+}
+
+function costruisciVeventIcs(s) {
+  if (!s?.data || !isRealDateISO(s.data)) return '';
+  const ag = agenzia(s.agenziaId);
+  const [ini, fin] = intervallo(s);
+  const dtStamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+  const tit = [
+    s.titolo || percorsoTesto(s) || 'Visita guidata',
+    ag?.nome ? `(${ag.nome})` : '',
+    s.pax ? `${s.pax} pax` : ''
+  ].filter(Boolean).join(' ');
+  const slotsTxt = Object.entries(s.slots || {})
+    .filter(([, v]) => v?.ora || v?.codice)
+    .map(([id, v]) => `Slot ${sito(id)?.nome || id}: ${[v.ora, v.codice].filter(Boolean).join(' · ')}`)
+    .join('\n');
+  const desc = [
+    ag?.nome ? `Agenzia: ${ag.nome}${s.rifAgenzia ? ' (rif. ' + s.rifAgenzia + ')' : ''}` : '',
+    `Partecipanti: ${s.pax || '—'} · Lingua: ${s.lingua || 'Italiano'}`,
+    s.puntoIncontro ? `Punto d'incontro: ${s.puntoIncontro}` : '',
+    percorsoTesto(s) ? `Itinerario: ${percorsoTesto(s)}` : '',
+    slotsTxt,
+    s.tuttiABordo ? `🚢 Tutti a bordo nave: ${s.tuttiABordo}` : '',
+    s.orarioLimite ? `Orario limite rientro: ${s.orarioLimite}` : '',
+    s.contatto || s.telContatto ? `Capogruppo: ${[s.contatto, s.telContatto].filter(Boolean).join(' · ')}` : '',
+    s.autista || s.telAutista ? `Autista: ${[s.autista, s.telAutista].filter(Boolean).join(' · ')}` : '',
+    s.whispers && s.whispers !== 'nessuno' ? `Radioguide: ${s.whispers}${s.whispersNote ? ' (' + s.whispersNote + ')' : ''}` : '',
+    s.esigenze ? `Esigenze: ${s.esigenze}` : '',
+    s.note ? `Note: ${s.note}` : ''
+  ].filter(Boolean).join('\n');
+
+  return [
+    'BEGIN:VEVENT',
+    `UID:guidapa-${s.id}@guidapa.local`,
+    `DTSTAMP:${dtStamp}`,
+    `DTSTART:${icsDataOraLocale(s.data, ini)}`,
+    `DTEND:${icsDataOraLocale(s.data, fin)}`,
+    `SUMMARY:${icsEscape(tit)}`,
+    s.puntoIncontro ? `LOCATION:${icsEscape(s.puntoIncontro)}` : '',
+    `DESCRIPTION:${icsEscape(desc)}`,
+    `STATUS:${s.stato === 'confermata' || s.stato === 'svolta' ? 'CONFIRMED' : 'TENTATIVE'}`,
+    'BEGIN:VALARM',
+    'TRIGGER:-PT12H',
+    'ACTION:DISPLAY',
+    `DESCRIPTION:${icsEscape('Domani: ' + tit)}`,
+    'END:VALARM',
+    'BEGIN:VALARM',
+    'TRIGGER:-PT60M',
+    'ACTION:DISPLAY',
+    `DESCRIPTION:${icsEscape('Tra 1 ora: ' + tit)}`,
+    'END:VALARM',
+    'END:VEVENT'
+  ].filter(Boolean).join('\r\n');
+}
+
+function generaContenutoIcs(listaServizi) {
+  const eventi = listaServizi.map(costruisciVeventIcs).filter(Boolean);
+  if (!eventi.length) return '';
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//GuidaPA//Gestione Servizi Guida//IT',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    ...eventi,
+    'END:VCALENDAR',
+    ''
+  ].join('\r\n');
+}
+
+function esportaIcsServizio(s) {
+  if (!s?.data || !isRealDateISO(s.data)) { toast('Imposta prima una data valida per il servizio'); return; }
+  const ics = generaContenutoIcs([s]);
+  const slug = String(s.titolo || agenzia(s.agenziaId)?.nome || 'tour').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 28) || 'tour';
+  scarica(`guidapa_${s.data}_${slug}.ics`, ics, 'text/calendar;charset=utf-8');
+  toast('📅 File calendario (.ics) scaricato: aprilo per salvarlo su Google/Apple Calendar');
+}
+
+function esportaIcsMese(mesePrefix) {
+  const sv = db.servizi.filter(s => s.data?.startsWith(mesePrefix) && occupaAgenda(s)).sort(ordinaPerData);
+  if (!sv.length) { toast('Nessun servizio attivo in questo mese da esportare'); return; }
+  const ics = generaContenutoIcs(sv);
+  scarica(`guidapa_agenda_${mesePrefix}.ics`, ics, 'text/calendar;charset=utf-8');
+  toast(`📅 Esportati ${sv.length} servizi di ${mesePrefix} in formato .ics`);
+}
+
+// ---------- 7. Sollecito pagamento gentile (1 clic) ----------
+function costruisciTestoSollecito(s) {
+  const ag = agenzia(s.agenziaId);
+  const p = db.profilo || {};
+  const c = calcola(s);
+  const sc = scadenzaPagamento(s);
+  const oggi = oggiISO();
+  const ggRitardo = sc && isRealDateISO(sc) ? Math.round((new Date(oggi + 'T00:00') - new Date(sc + 'T00:00')) / 86400000) : 0;
+  const totDovuto = (c.ritenuta ? c.netto : c.totale) + c.speseAnticipate;
+  const saluto = ag?.referente ? `Gentile ${ag.referente}` : `Gentile amministrazione${ag?.nome ? ' ' + ag.nome : ''}`;
+  return [
+    `${saluto},`,
+    `spero tutto bene. Vi scrivo cortesemente come promemoria per il saldo della fattura${s.numFattura ? ' n. ' + s.numFattura : ''}${s.dataFattura ? ' del ' + fmtData(s.dataFattura) : ''}, relativa al servizio guida del ${fmtData(s.data)}${s.rifAgenzia ? ' (Vs. rif. ' + s.rifAgenzia + ')' : ''}${s.titolo ? ' – ' + s.titolo : ''}.`,
+    `Importo da saldare: ${eur(totDovuto)}${c.speseAnticipate ? ` (di cui ${eur(c.speseAnticipate)} per spese anticipate documentate)` : ''}${sc ? ` · scadenza ${fmtData(sc)}${ggRitardo > 0 ? ` (${ggRitardo} giorni fa)` : ''}` : ''}.`,
+    p.iban ? `Coordinate IBAN: ${p.iban}${p.nome ? ' (intestato a ' + p.nome + ')' : ''}.` : '',
+    `Qualora aveste già provveduto al bonifico negli ultimi giorni, vi prego di non considerare questo messaggio.`,
+    `Grazie per la collaborazione e cordiali saluti,`,
+    [p.nome, p.telefono, p.email].filter(Boolean).join(' · ')
+  ].filter(Boolean).join('\n\n');
+}
+
+function apriModaleSollecito(servizioOrId) {
+  const s = typeof servizioOrId === 'object' ? servizioOrId : db.servizi.find(x => x.id === servizioOrId);
+  if (!s) return;
+  const ag = agenzia(s.agenziaId);
+  const testo = costruisciTestoSollecito(s);
+  const dlg = $('#modal');
+  $('#modalBody').innerHTML = `
+    <div class="row between modal-head">
+      <h2>📨 Sollecito pagamento gentile</h2>
+      <button type="button" class="btn small" id="solClose">✕</button>
+    </div>
+    <p class="small muted">${esc(ag?.nome || '—')} · Fattura ${esc(s.numFattura || 's.n.')}${s.dataFattura ? ' del ' + fmtData(s.dataFattura) : ''}${scadenzaPagamento(s) ? ' · Scadenza ' + fmtData(scadenzaPagamento(s)) : ''}</p>
+    <textarea id="solTxt" rows="10">${esc(testo)}</textarea>
+    <div class="row wrap actions">
+      ${ag?.telefono ? `<a class="btn primary" target="_blank" id="solWa" href="#">📤 WhatsApp agenzia</a>` : ''}
+      ${ag?.email ? `<a class="btn primary" id="solMail" href="#">✉️ Email agenzia</a>` : ''}
+      <button type="button" class="btn" id="solCopy">📋 Copia testo</button>
+      <span class="grow"></span>
+      <button type="button" class="btn" id="solSegnaPagata">✔ Segna già incassata oggi</button>
+    </div>`;
+  dlg.showModal();
+  $('#solClose', dlg).onclick = () => dlg.close();
+  $('#solCopy', dlg).onclick = async () => {
+    try { await navigator.clipboard.writeText($('#solTxt', dlg).value); toast('Testo sollecito copiato'); } catch {}
+  };
+  if ($('#solWa', dlg)) {
+    $('#solWa', dlg).onclick = e => { e.currentTarget.href = waLink(ag.telefono, $('#solTxt', dlg).value); };
+  }
+  if ($('#solMail', dlg)) {
+    $('#solMail', dlg).onclick = e => {
+      const subj = `Promemoria saldo fattura${s.numFattura ? ' n. ' + s.numFattura : ''} – servizio del ${fmtData(s.data)}`;
+      e.currentTarget.href = `mailto:${ag.email}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent($('#solTxt', dlg).value)}`;
+    };
+  }
+  const btnPag = document.getElementById('solSegnaPagata');
+  if (btnPag) {
+    btnPag.onclick = () => {
+      const dbRec = db.servizi.find(x => x.id === s.id);
+      if (dbRec) {
+        dbRec.stato = 'pagata';
+        if (!dbRec.dataPagamento) dbRec.dataPagamento = oggiISO();
+        save();
+      }
+      dlg.close();
+      toast('💶 Servizio segnato come incassato!');
+      render();
+    };
+  }
+}
+
+// ---------- 8. Estratto conto mensile per Agenzia + Fatturazione cumulativa in blocco ----------
+function apriEstrattoContoAgenzia(agenziaId, filtroIniziale = '') {
+  const ag = agenzia(agenziaId);
+  if (!ag) return;
+  const tuttiAg = db.servizi.filter(s => s.agenziaId === agenziaId && validoContabile(s)).sort(ordinaPerData);
+  const mesiSet = new Set([oggiISO().slice(0, 7)]);
+  tuttiAg.forEach(s => { if (s.data?.length >= 7) mesiSet.add(s.data.slice(0, 7)); });
+  const mesi = [...mesiSet].sort().reverse();
+  const haDaFatt = tuttiAg.some(s => s.stato === 'svolta' || (s.stato === 'confermata' && s.data < oggiISO()));
+  let periodo = filtroIniziale || (haDaFatt ? 'da_fatturare' : mesi[0]);
+  let deselezionati = new Set();
+
+  const dlg = $('#modal');
+  const filtra = () => {
+    const oggi = oggiISO();
+    if (periodo === 'da_fatturare') return tuttiAg.filter(s => s.stato === 'svolta' || (s.stato === 'confermata' && s.data < oggi));
+    if (periodo === 'da_incassare') return tuttiAg.filter(s => s.stato === 'fatturata');
+    return tuttiAg.filter(s => s.data?.startsWith(periodo));
+  };
+
+  const draw = () => {
+    const righe = filtra();
+    const selRighe = righe.filter(s => !deselezionati.has(s.id));
+    const totCompensi = selRighe.reduce((a, s) => a + calcola(s).totale, 0);
+    const totNetto = selRighe.reduce((a, s) => a + calcola(s).netto, 0);
+    const totSpese = selRighe.reduce((a, s) => a + calcola(s).speseAnticipate, 0);
+    const usaRitenuta = (db.profilo?.regimeFiscale || 'forfettario') === 'ritenuta';
+    const totDaBonificare = (usaRitenuta ? totNetto : totCompensi) + totSpese;
+
+    const testoProforma = () => {
+      const p = db.profilo || {};
+      return [
+        `RIEPILOGO SERVIZI GUIDA – ${ag.nome}`,
+        `Periodo: ${periodo === 'da_fatturare' ? 'Servizi da fatturare' : periodo === 'da_incassare' ? 'Fatture in attesa di saldo' : periodo}`,
+        '',
+        ...selRighe.map((s, i) => {
+          const c = calcola(s);
+          return `${i + 1}. ${fmtData(s.data)} (${s.ora}) – ${s.titolo || percorsoTesto(s) || 'Visita guidata'}${s.rifAgenzia ? ' [rif. ' + s.rifAgenzia + ']' : ''}${s.isPenale ? ' [PENALE ' + c.pctPenale + '%]' : ''}: ${eur(c.totale)}${c.speseAnticipate ? ' + spese ant. ' + eur(c.speseAnticipate) : ''}`;
+        }),
+        '',
+        `Totale compensi (${selRighe.length} servizi): ${eur(totCompensi)}`,
+        usaRitenuta ? `Netto al netto ritenuta d'acconto: ${eur(totNetto)}` : '',
+        totSpese ? `Rimborso spese anticipate in nome e per conto (esenti art. 15): ${eur(totSpese)}` : '',
+        `TOTALE DA CORRISPONDERE: ${eur(totDaBonificare)}`,
+        p.iban ? `IBAN: ${p.iban} (${p.nome || ''})` : '',
+        p.nome ? `\n${p.nome} · ${p.telefono || ''}` : ''
+      ].filter(Boolean).join('\n');
+    };
+
+    $('#modalBody').innerHTML = `
+      <div class="row between modal-head no-print">
+        <h2>🧾 Estratto conto – ${esc(ag.nome)}</h2>
+        <button type="button" class="btn small" id="ecClose">✕</button>
+      </div>
+      <div class="row wrap no-print" style="margin-bottom:10px">
+        <label class="f grow"><span>Periodo / Stato</span>
+          <select id="ecPeriodo">
+            <option value="da_fatturare" ${periodo === 'da_fatturare' ? 'selected' : ''}>📌 Da fatturare (svolti non ancora fatturati)</option>
+            <option value="da_incassare" ${periodo === 'da_incassare' ? 'selected' : ''}>⏳ Fatturati da incassare</option>
+            ${mesi.map(m => `<option value="${esc(m)}" ${periodo === m ? 'selected' : ''}>📅 Mese ${esc(m)}</option>`).join('')}
+          </select>
+        </label>
+      </div>
+
+      ${righe.length ? `
+        <div class="table-wrap">
+          <table class="tot tot-multi">
+            <tr>
+              <td class="no-print"><input type="checkbox" id="ecAll" ${selRighe.length === righe.length ? 'checked' : ''}></td>
+              <td><b>Data</b></td>
+              <td><b>Servizio / Rif.</b></td>
+              <td><b>Stato</b></td>
+              <td><b>Spese ant.</b></td>
+              <td><b>Compenso</b></td>
+            </tr>
+            ${righe.map(s => {
+              const c = calcola(s);
+              const on = !deselezionati.has(s.id);
+              return `<tr>
+                <td class="no-print"><input type="checkbox" data-ecid="${esc(s.id)}" ${on ? 'checked' : ''}></td>
+                <td>${fmtData(s.data)}</td>
+                <td><b>${esc(s.titolo || percorsoTesto(s) || 'Tour')}</b>${s.rifAgenzia ? `<br><small class="muted">rif. ${esc(s.rifAgenzia)}</small>` : ''}${s.numFattura ? `<br><small class="muted">Fatt. ${esc(s.numFattura)}</small>` : ''}</td>
+                <td><span class="badge b-${esc(s.stato)}">${esc(statoLabel(s.stato))}</span></td>
+                <td>${c.speseAnticipate ? eur(c.speseAnticipate) : '—'}</td>
+                <td><b>${eur(c.totale)}</b></td>
+              </tr>`;
+            }).join('')}
+          </table>
+        </div>
+        <div class="panel" style="margin-top:10px;background:#fffaf3">
+          <div class="row between"><span>Servizi selezionati: <b>${selRighe.length}</b> · Compensi: <b>${eur(totCompensi)}</b>${totSpese ? ` · Spese anticipate: <b>${eur(totSpese)}</b>` : ''}</span><b>Totale a pagare: ${eur(totDaBonificare)}</b></div>
+        </div>
+
+        <div class="row wrap actions no-print">
+          <button type="button" class="btn" id="ecCopy">📋 Copia riepilogo</button>
+          ${ag.telefono ? `<a class="btn" target="_blank" id="ecWa" href="#">📤 WhatsApp</a>` : ''}
+          ${ag.email ? `<a class="btn" id="ecMail" href="#">✉️ Email</a>` : ''}
+          <button type="button" class="btn" id="ecPrint">🖨️ Stampa / PDF</button>
+        </div>
+
+        <fieldset class="no-print" style="margin-top:12px">
+          <legend>⚡ Fatturazione o incasso cumulativo (${selRighe.length} servizi selezionati)</legend>
+          <div class="row wrap">
+            ${field('Imposta stato', `<select id="ecNuovoStato">
+              <option value="fatturata" ${periodo === 'da_incassare' ? '' : 'selected'}>🧾 Segna come Fatturata</option>
+              <option value="pagata" ${periodo === 'da_incassare' ? 'selected' : ''}>💶 Segna come Pagata (incassata)</option>
+            </select>`)}
+            ${field('N° fattura cumulativa', `<input id="ecNumFatt" placeholder="es. 24/2026" value="${esc(selRighe.find(x => x.numFattura)?.numFattura || '')}">`)}
+            ${field('Data fattura', `<input id="ecDataFatt" type="date" value="${esc(selRighe.find(x => x.dataFattura)?.dataFattura || oggiISO())}">`)}
+            ${field('Data incasso (se pagata)', `<input id="ecDataPag" type="date" value="${oggiISO()}">`)}
+          </div>
+          <button type="button" class="btn primary" id="ecApply" ${selRighe.length ? '' : 'disabled'}>✅ Applica ai ${selRighe.length} servizi selezionati</button>
+        </fieldset>
+      ` : '<p class="muted">Nessun servizio trovato per questa agenzia nel filtro selezionato.</p>'}`;
+
+    $('#ecClose', dlg).onclick = () => dlg.close();
+    $('#ecPeriodo', dlg).onchange = e => { periodo = e.target.value; deselezionati.clear(); draw(); };
+    $('#ecAll', dlg)?.addEventListener('change', e => {
+      if (e.target.checked) deselezionati.clear();
+      else righe.forEach(s => deselezionati.add(s.id));
+      draw();
+    });
+    $$('[data-ecid]', dlg).forEach(cb => cb.onchange = () => {
+      if (cb.checked) deselezionati.delete(cb.dataset.ecid);
+      else deselezionati.add(cb.dataset.ecid);
+      draw();
+    });
+    $('#ecCopy', dlg)?.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(testoProforma()); toast('Riepilogo copiato negli appunti'); } catch {}
+    });
+    if ($('#ecWa', dlg)) $('#ecWa', dlg).onclick = e => { e.currentTarget.href = waLink(ag.telefono, testoProforma()); };
+    if ($('#ecMail', dlg)) {
+      $('#ecMail', dlg).onclick = e => {
+        e.currentTarget.href = `mailto:${ag.email}?subject=${encodeURIComponent('Riepilogo servizi guida – ' + ag.nome)}&body=${encodeURIComponent(testoProforma())}`;
+      };
+    }
+    $('#ecPrint', dlg)?.addEventListener('click', () => window.print());
+    $('#ecApply', dlg)?.addEventListener('click', () => {
+      if (!selRighe.length) return;
+      const st = $('#ecNuovoStato', dlg).value;
+      const nf = $('#ecNumFatt', dlg).value.trim();
+      const df = $('#ecDataFatt', dlg).value;
+      const dp = $('#ecDataPag', dlg).value;
+      selRighe.forEach(s => {
+        s.stato = st;
+        if (nf) s.numFattura = nf;
+        if (df) s.dataFattura = df;
+        if (st === 'pagata' && dp) s.dataPagamento = dp;
+      });
+      save();
+      toast(`✅ Aggiornati ${selRighe.length} servizi come "${statoLabel(st)}"`);
+      render();
+      draw();
+    });
+  };
+
+  dlg.showModal();
+  draw();
 }

@@ -123,6 +123,8 @@ function tappaCorrente(s) {
 }
 
 function limiteMin(s) {
+  const cr = typeof calcolaRientroCrociera === 'function' ? calcolaRientroCrociera(s) : null;
+  if (cr) return cr.partenzaMax;
   if (!s.orarioLimite) return intervallo(s)[1];
   let l = minuti(s.orarioLimite);
   if (l < minuti(s.ora || '09:00')) l += 1440;
@@ -132,13 +134,25 @@ function limiteMin(s) {
 function bannerHTML(s) {
   const T = s.tour;
   const fine = fineprevista(s);
-  const lim = limiteMin(s);
+  const curTappa = tappaCorrente(s)?.t || null;
+  const cr = typeof calcolaRientroCrociera === 'function' ? calcolaRientroCrociera(s, curTappa) : null;
+  const lim = cr ? cr.partenzaMax : limiteMin(s);
   const margine = lim - fine;
-  const cls = margine < 0 ? 'bad' : margine < 15 ? 'mid' : 'good';
+  const minAllaPartenza = cr ? Math.round(cr.partenzaMax - oraMin(s.data)) : null;
+  let cls = margine < 0 ? 'bad' : margine < 15 ? 'mid' : 'good';
+  if (cr && T.avviatoIl && !T.chiusoIl) {
+    if (minAllaPartenza <= 30) cls = 'bad';
+    else if (minAllaPartenza <= 45 && cls === 'good') cls = 'mid';
+  }
   const stato = T.chiusoIl ? `🏁 Tour concluso alle ${hhmm(T.chiusoIl)}` : T.avviatoIl ? `In corso dalle ${hhmm(T.avviatoIl)}` : `Inizio previsto ${s.ora}`;
+  const lblLim = cr ? 'partenza max Porto' : (s.orarioLimite ? 'limite rientro' : 'fine servizio');
+  const rigaCrociera = cr && !T.chiusoIl
+    ? `<div class="small" style="margin-top:3px">🚢 Tutti a bordo <b>${esc(cr.tuttiABordo)}</b> · Partenza max per Stazione Marittima <b>${fmtMin(cr.partenzaMax)}</b> (${cr.spost.mezzo} ~${cr.spost.min}' + ${cr.margineVarchi}' varchi)${T.avviatoIl ? ` · <b>${minAllaPartenza <= 0 ? '🚨 AVVIARSI SUBITO AL PORTO!' : minAllaPartenza <= 30 ? `⚠️ PARTENZA TRA ${minAllaPartenza}'` : minAllaPartenza <= 45 ? `⏳ partenza tra ${minAllaPartenza}'` : `tra ${minAllaPartenza}'`}</b>` : ''}</div>`
+    : '';
   return `<div class="tb ${T.chiusoIl ? 'good' : cls}">
     <div>${stato}</div>
-    ${T.chiusoIl ? '' : `<div><b>Fine prevista ${fmtMin(fine)}</b> · ${s.orarioLimite ? 'limite rientro' : 'fine servizio'} ${fmtMin(lim)} <b>(${margine >= 0 ? 'margine ' + Math.round(margine) + "'" : 'RITARDO ' + Math.round(-margine) + "'"})</b></div>`}
+    ${T.chiusoIl ? '' : `<div><b>Fine prevista ${fmtMin(fine)}</b> · ${lblLim} ${fmtMin(lim)} <b>(${margine >= 0 ? 'margine ' + Math.round(margine) + "'" : 'RITARDO ' + Math.round(-margine) + "'"})</b></div>`}
+    ${rigaCrociera}
   </div>`;
 }
 
@@ -213,6 +227,7 @@ function vTour(id) {
     <div id="tBanner">${bannerHTML(s)}</div>
     <div id="geofenceBanner"></div>
     ${s.esigenze ? `<div class="warn">♿ ${esc(s.esigenze)}</div>` : ''}
+    ${typeof avvisoObbligoWhispers === 'function' && avvisoObbligoWhispers(s) ? `<div class="warn">${avvisoObbligoWhispers(s)}</div>` : ''}
     ${typeof avvisiDataCritica === 'function' ? avvisiDataCritica(s.data, s.tappe).map(m => `<div class="warn">${m}</div>`).join('') : ''}
 
     <div class="tour-grid">
@@ -344,10 +359,20 @@ function vTour(id) {
           <form id="fSpesa" class="row wrap">
             <input name="desc" id="inpSpesaDesc" placeholder="es. Biglietti Cappella Palatina" class="grow" required>
             <button type="button" class="btn small" id="micSpesa" title="Detta spesa">🎤</button>
-            <input name="importo" type="number" step="0.01" min="0" placeholder="€" style="max-width:110px" required>
+            <input name="importo" type="number" step="0.01" min="0" placeholder="€" style="max-width:100px" required>
+            <label class="btn small" title="Fotografa o allega scontrino/biglietto (salvato in IndexedDB)">📷<input type="file" id="inpSpesaFoto" accept="image/*" capture="environment" hidden></label>
             <button class="btn">Aggiungi</button>
           </form>
-          ${T.spese.length ? `<table class="tot">${T.spese.map((x, k) => `<tr><td>${hhmm(x.t)} · ${esc(x.desc)}</td><td>${eur(x.importo)} <a href="#" data-delspesa="${k}">✕</a></td></tr>`).join('')}</table>` : ''}
+          <div id="spesaFotoLbl" class="small muted"></div>
+          ${T.spese.length ? `<table class="tot">${T.spese.map((x, k) => `<tr>
+            <td>${hhmm(x.t)} · ${esc(x.desc)}</td>
+            <td style="white-space:nowrap">
+              ${x.mediaId || x.src
+                ? `<button type="button" class="btn small" data-vediscontrino="${k}" title="Visualizza foto scontrino">🧾 Foto</button>`
+                : `<label class="btn small" title="Allega foto scontrino">📷<input type="file" data-addscontrino="${k}" accept="image/*" capture="environment" hidden></label>`}
+              <b>${eur(x.importo)}</b> <a href="#" data-delspesa="${k}">✕</a>
+            </td>
+          </tr>`).join('')}</table>` : ''}
         </section>
 
         <section class="panel mord-9">
@@ -524,8 +549,44 @@ function vTour(id) {
   };
   $('#qrGuida') && ($('#qrGuida').onclick = () => mostraQR('Contatta la guida', db.profilo.nome, `https://wa.me/${telWa(db.profilo.telefono)}`, 'Inquadra per scrivermi su WhatsApp'));
 
-  $('#fSpesa').onsubmit = e => { e.preventDefault(); const o = formData(e.target); act(() => T.spese.push({ t: now(), desc: o.desc, importo: num(o.importo) }), { clearSpesa: true }); };
-  $$('[data-delspesa]').forEach(a => a.onclick = e => { e.preventDefault(); act(() => T.spese.splice(Number(a.dataset.delspesa), 1)); });
+  $('#inpSpesaFoto')?.addEventListener('change', e => {
+    const f = e.target.files?.[0];
+    $('#spesaFotoLbl').textContent = f ? `📷 Scontrino selezionato: ${f.name}` : '';
+  });
+  $('#fSpesa').onsubmit = async e => {
+    e.preventDefault();
+    const o = formData(e.target);
+    const file = $('#inpSpesaFoto')?.files?.[0];
+    let fotoMeta = {};
+    if (file) {
+      try { fotoMeta = await salvaFotoScontrinoFile(file); }
+      catch (err) { alert(err.message); return; }
+    }
+    act(() => T.spese.push({ t: now(), desc: o.desc, importo: num(o.importo), ...fotoMeta }), { clearSpesa: true });
+  };
+  $$('[data-addscontrino]').forEach(inpF => inpF.onchange = async e => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const k = Number(inpF.dataset.addscontrino);
+    try {
+      const fotoMeta = await salvaFotoScontrinoFile(file);
+      act(() => { if (T.spese[k]) Object.assign(T.spese[k], fotoMeta); });
+      toast('🧾 Foto scontrino allegata!');
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+  $$('[data-vediscontrino]').forEach(b => b.onclick = () => {
+    const sp = T.spese[Number(b.dataset.vediscontrino)];
+    if (sp) apriFotoScontrino(sp);
+  });
+  $$('[data-delspesa]').forEach(a => a.onclick = e => {
+    e.preventDefault();
+    act(() => {
+      const rim = T.spese.splice(Number(a.dataset.delspesa), 1)[0];
+      if (rim?.mediaId && typeof idbEliminaMedia === 'function') idbEliminaMedia(rim.mediaId);
+    });
+  });
   $('#fLog').onsubmit = e => { e.preventDefault(); const o = formData(e.target); act(() => T.log.push({ t: now(), testo: o.testo }), { clearLog: true }); };
   $$('[data-dellog]').forEach(a => a.onclick = e => { e.preventDefault(); act(() => T.log.splice(Number(a.dataset.dellog), 1)); });
 
@@ -597,31 +658,99 @@ function reportTesto(s) {
     '',
     'Tappe:',
     ...tappe,
-    ...(T.spese.length ? ['', `Spese anticipate (totale ${eur(tot)}):`, ...T.spese.map(x => `- ${x.desc}: ${eur(x.importo)}`)] : []),
+    ...(T.spese.length ? ['', `Spese anticipate (totale ${eur(tot)}):`, ...T.spese.map(x => `- ${x.desc}: ${eur(x.importo)}${x.mediaId || x.src ? ' [scontrino allegato]' : ''}`)] : []),
     ...(T.log.length ? ['', 'Note:', ...T.log.map(x => `- ${hhmm(x.t)} ${x.testo}`)] : []),
     '',
     db.profilo.nome || ''
   ].join('\n').trim();
 }
 
+async function salvaFotoScontrinoFile(file) {
+  if (typeof ridimensionaImmagineFile !== 'function') throw new Error('Modulo immagini non disponibile');
+  const dataUrl = await ridimensionaImmagineFile(file, 900);
+  const mediaId = 'rec_' + uid();
+  try {
+    await idbSalvaMedia(mediaId, dataUrl);
+    return { mediaId };
+  } catch {
+    return { src: dataUrl };
+  }
+}
+
+async function risolviSrcScontrino(sp) {
+  if (!sp) return '';
+  if (sp.src) return sp.src;
+  if (sp.mediaId && typeof idbLeggiMedia === 'function') return await idbLeggiMedia(sp.mediaId);
+  return '';
+}
+
+async function apriFotoScontrino(sp) {
+  const dlg = $('#modal');
+  const dataUrl = await risolviSrcScontrino(sp);
+  let zoom = 1;
+  const draw = () => {
+    $('#modalBody').innerHTML = `
+      <div class="row between modal-head no-print">
+        <h2>🧾 Scontrino – ${esc(sp.desc)} (${eur(sp.importo)})</h2>
+        <button type="button" class="btn small" id="recClose">✕</button>
+      </div>
+      ${dataUrl
+        ? `<div class="gal-stage"><img id="recImg" src="${esc(dataUrl)}" alt="${esc(sp.desc)}" style="transform:scale(${zoom})"></div>
+           <div class="row between no-print" style="margin-top:8px">
+             <div class="row">
+               <button type="button" class="btn small ${zoom === 1 ? 'primary' : ''}" data-rzoom="1">1×</button>
+               <button type="button" class="btn small ${zoom === 2 ? 'primary' : ''}" data-rzoom="2">2×</button>
+             </div>
+             <div class="row">
+               <a class="btn small" href="${esc(dataUrl)}" download="scontrino_${esc(sp.desc.replace(/[^a-z0-9]+/gi, '_'))}.jpg">⬇️ Scarica foto</a>
+               <button type="button" class="btn small" id="recPrint">🖨️ Stampa</button>
+             </div>
+           </div>`
+        : '<div class="warn">Immagine scontrino presente solo sul dispositivo originale: importa un backup completo per visualizzarla qui.</div>'}`;
+    $('#recClose', dlg).onclick = () => dlg.close();
+    $$('[data-rzoom]', dlg).forEach(b => b.onclick = () => { zoom = Number(b.dataset.rzoom); draw(); });
+    $('#recPrint', dlg)?.addEventListener('click', () => window.print());
+  };
+  dlg.showModal();
+  draw();
+}
+
 function mostraReport(s) {
   const testo = reportTesto(s);
   const ag = agenzia(s.agenziaId);
+  const conFoto = (s.tour?.spese || []).filter(x => x.mediaId || x.src);
   const dlg = $('#modal');
   $('#modalBody').innerHTML = `
-    <h2>📄 Report per l'agenzia</h2>
+    <h2 class="no-print">📄 Report per l'agenzia</h2>
     <textarea id="repTxt" rows="16">${esc(testo)}</textarea>
-    <div class="row wrap actions">
+    <div id="repScontriniBox"></div>
+    <div class="row wrap actions no-print">
       <button class="btn primary" id="repCopy">📋 Copia</button>
       ${ag?.telefono ? `<a class="btn" target="_blank" id="repWa" href="#">WhatsApp agenzia</a>` : ''}
       ${ag?.email ? `<a class="btn" id="repMail" href="#">✉️ Email agenzia</a>` : ''}
+      ${conFoto.length ? `<button type="button" class="btn" id="repPrint">🖨️ Stampa report + scontrini (${conFoto.length})</button>` : ''}
       <span class="grow"></span>
       <button class="btn" id="repClose">Chiudi</button>
     </div>`;
   dlg.showModal();
+  if (conFoto.length) {
+    Promise.all(conFoto.map(async x => ({ x, src: await risolviSrcScontrino(x) }))).then(items => {
+      const validi = items.filter(it => it.src);
+      const box = $('#repScontriniBox', dlg);
+      if (!box || !validi.length) return;
+      box.innerHTML = `<div style="margin-top:12px">
+        <h3>🧾 Giustificativi spese anticipate (${validi.length})</h3>
+        <div class="cards">${validi.map(it => `<div class="card">
+          <div><b>${esc(it.x.desc)}</b> · <b>${eur(it.x.importo)}</b> <small class="muted">(${hhmm(it.x.t)})</small></div>
+          <img src="${esc(it.src)}" alt="${esc(it.x.desc)}" style="max-width:100%;max-height:240px;object-fit:contain;border-radius:8px;margin-top:6px">
+        </div>`).join('')}</div>
+      </div>`;
+    });
+  }
   const txt = () => $('#repTxt').value;
   $('#repCopy').onclick = async () => { try { await navigator.clipboard.writeText(txt()); toast('Report copiato'); } catch { $('#repTxt').select(); } };
   $('#repWa') && ($('#repWa').onclick = e => { e.currentTarget.href = waLink(ag.telefono, txt()); });
   $('#repMail') && ($('#repMail').onclick = e => { e.currentTarget.href = `mailto:${ag.email}?subject=${encodeURIComponent('Report servizio ' + fmtData(s.data) + (s.rifAgenzia ? ' – rif. ' + s.rifAgenzia : ''))}&body=${encodeURIComponent(txt())}`; });
+  $('#repPrint')?.addEventListener('click', () => window.print());
   $('#repClose').onclick = () => dlg.close();
 }

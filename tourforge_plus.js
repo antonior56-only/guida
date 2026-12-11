@@ -907,12 +907,16 @@ function costruisciUrlSchedaOspiti(s) {
   const R = s.tour?.raccolta || {};
   let mLat = null, mLng = null;
   if (R.coords) { [mLat, mLng] = R.coords.split(',').map(Number); }
+  const fl = typeof rilevaFlagsPratici === 'function' ? rilevaFlagsPratici(s) : { dress: false, security: false, docs: false };
+  const fMask = (fl.dress ? 1 : 0) | (fl.security ? 2 : 0) | (fl.docs ? 4 : 0);
   const payload = {
     g: p.nome || '',
     p: p.telefono || '',
     l: s.lingua || 'Italiano',
     d: s.data || '',
     t: s.titolo || '',
+    ...(s.tuttiABordo ? { b: s.tuttiABordo } : {}),
+    ...(fMask ? { f: fMask } : {}),
     m: (R.luogo || mLat) ? [R.luogo || '', R.ora || '', mLat, mLng] : (s.puntoIncontro ? [s.puntoIncontro, s.ora || '', null, null] : null),
     s: (s.tappe || []).map(id => {
       const def = DEFAULT_DB.siti.some(x => x.id === id);
@@ -946,23 +950,33 @@ function vOspiti(encoded) {
     return;
   }
   const i18n = {
-    Inglese: { guide: 'Your Licensed Tour Guide', meet: 'Next Meeting Point', at: 'at', stops: 'Today\'s Stops', dir: 'Directions', wa: 'WhatsApp Guide', call: 'Call Guide', em: 'Emergency 112' },
-    Francese: { guide: 'Votre Guide Conférencier', meet: 'Prochain Point de Rendez-vous', at: 'à', stops: 'Étapes de la visite', dir: 'Itinéraire', wa: 'WhatsApp Guide', call: 'Appeler', em: 'Urgences 112' },
-    Tedesco: { guide: 'Ihre Reiseleitung', meet: 'Nächster Treffpunkt', at: 'um', stops: 'Heutige Stationen', dir: 'Route', wa: 'WhatsApp', call: 'Anrufen', em: 'Notruf 112' },
-    Spagnolo: { guide: 'Su Guía Oficial', meet: 'Próximo Punto de Encuentro', at: 'a las', stops: 'Etapas de hoy', dir: 'Cómo llegar', wa: 'WhatsApp Guía', call: 'Llamar', em: 'Emergencias 112' },
-    Portoghese: { guide: 'Seu Guia de Turismo', meet: 'Próximo Ponto de Encontro', at: 'às', stops: 'Paradas de hoje', dir: 'Direções', wa: 'WhatsApp Guia', call: 'Ligar', em: 'Emergência 112' },
-    Italiano: { guide: 'La tua Guida Turistica', meet: 'Punto di Ritrovo', at: 'ore', stops: 'Tappe della visita', dir: 'Indicazioni mappa', wa: 'Scrivimi su WhatsApp', call: 'Chiama guida', em: 'Emergenza 112' }
+    Inglese: { guide: 'Your Licensed Tour Guide', meet: 'Next Meeting Point', at: 'at', stops: 'Today\'s Stops', dir: 'Directions', wa: 'WhatsApp Guide', call: 'Call Guide', em: 'Emergency 112', tips: 'Useful Tips', aboard: 'Ship All Aboard' },
+    Francese: { guide: 'Votre Guide Conférencier', meet: 'Prochain Point de Rendez-vous', at: 'à', stops: 'Étapes de la visite', dir: 'Itinéraire', wa: 'WhatsApp Guide', call: 'Appeler', em: 'Urgences 112', tips: 'Conseils pratiques', aboard: 'Tous à bord (navire)' },
+    Tedesco: { guide: 'Ihre Reiseleitung', meet: 'Nächster Treffpunkt', at: 'um', stops: 'Heutige Stationen', dir: 'Route', wa: 'WhatsApp', call: 'Anrufen', em: 'Notruf 112', tips: 'Wichtige Hinweise', aboard: 'Alle an Bord (Schiff)' },
+    Spagnolo: { guide: 'Su Guía Oficial', meet: 'Próximo Punto de Encuentro', at: 'a las', stops: 'Etapas de hoy', dir: 'Cómo llegar', wa: 'WhatsApp Guía', call: 'Llamar', em: 'Emergencias 112', tips: 'Consejos útiles', aboard: 'Todos a bordo (barco)' },
+    Portoghese: { guide: 'Seu Guia de Turismo', meet: 'Próximo Ponto de Encontro', at: 'às', stops: 'Paradas de hoje', dir: 'Direções', wa: 'WhatsApp Guia', call: 'Ligar', em: 'Emergência 112', tips: 'Dicas úteis', aboard: 'Todos a bordo (navio)' },
+    Italiano: { guide: 'La tua Guida Turistica', meet: 'Punto di Ritrovo', at: 'ore', stops: 'Tappe della visita', dir: 'Indicazioni mappa', wa: 'Scrivimi su WhatsApp', call: 'Chiama guida', em: 'Emergenza 112', tips: 'Promemoria utili', aboard: 'Tutti a bordo (nave)' }
   };
   const LBL = i18n[d.l] || i18n.Inglese;
 
   const tappe = (Array.isArray(d.s) ? d.s : []).map(item => {
     if (typeof item === 'string') {
       const st = DEFAULT_DB.siti.find(x => x.id === item) || sito(item);
-      return st ? { nome: st.nome, lat: st.lat, lng: st.lng, zona: st.zona } : { nome: item };
+      return st ? { id: st.id, nome: st.nome, lat: st.lat, lng: st.lng, zona: st.zona } : { nome: item };
     }
     if (Array.isArray(item)) return { nome: String(item[0] || ''), lat: item[1], lng: item[2] };
     return null;
   }).filter(x => x && x.nome);
+
+  const fNum = Number(d.f || 0);
+  const flags = d.f !== undefined
+    ? { dress: Boolean(fNum & 1), security: Boolean(fNum & 2), docs: Boolean(fNum & 4) }
+    : {
+        dress: tappe.some(t => /cattedrale|duomo|chiesa|cappella|oratorio|monastero|santuario|catacombe/i.test(t.nome)),
+        security: tappe.some(t => t.id === 'normanni' || /normanni|palatina/i.test(t.nome)),
+        docs: false
+      };
+  const tipsList = typeof testiPromemoriaLingua === 'function' ? testiPromemoriaLingua(flags, d.l || 'Inglese') : [];
 
   const m = Array.isArray(d.m) ? d.m : null; // [luogo, ora, lat, lng]
   const mQuery = m ? (String(m[0] || '') + (tappe[0]?.zona ? ', ' + tappe[0].zona : ', Sicilia')) : '';
@@ -993,6 +1007,10 @@ function vOspiti(encoded) {
         </div>
       </section>` : ''}
 
+      ${d.b ? `<section class="panel" style="background:#eef7ff;border-color:#93c5fd">
+        <b>🚢 ${esc(LBL.aboard)}: ${esc(String(d.b))}</b>
+      </section>` : ''}
+
       ${tappe.length ? `<section class="panel">
         <h3>🏛️ ${esc(LBL.stops)}</h3>
         <ol class="tps">
@@ -1003,6 +1021,11 @@ function vOspiti(encoded) {
             </div>
           </li>`).join('')}
         </ol>
+      </section>` : ''}
+
+      ${tipsList.length ? `<section class="panel">
+        <h3>ℹ️ ${esc(LBL.tips)}</h3>
+        <ul class="log">${tipsList.map(tx => `<li>${esc(tx)}</li>`).join('')}</ul>
       </section>` : ''}
 
       <section class="panel center">

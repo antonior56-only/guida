@@ -17,20 +17,15 @@ const POI_CATS = {
 
 // ---------- Link mappe intelligenti (Apple Maps su iPhone/iPad, Google Maps altrove) ----------
 const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const coordValida = (lat, lng) => lat !== '' && lng !== '' && lat != null && lng != null && Number.isFinite(Number(lat)) && Number.isFinite(Number(lng));
 
 function urlAppleMaps(lat, lng, query = '') {
-  const la = Number(lat), lo = Number(lng);
-  if (lat !== '' && lat != null && lng !== '' && lng != null && Number.isFinite(la) && Number.isFinite(lo)) {
-    return `https://maps.apple.com/?daddr=${la},${lo}&dirflg=w`;
-  }
-  return `https://maps.apple.com/?q=${encodeURIComponent(query)}`;
+  if (coordValida(lat, lng)) return `https://maps.apple.com/?daddr=${Number(lat)},${Number(lng)}&dirflg=w`;
+  return `https://maps.apple.com/?q=${encodeURIComponent(String(query || ''))}`;
 }
 function urlGoogleMapsPunto(lat, lng, query = '') {
-  const la = Number(lat), lo = Number(lng);
-  if (lat !== '' && lat != null && lng !== '' && lng != null && Number.isFinite(la) && Number.isFinite(lo)) {
-    return `https://www.google.com/maps/dir/?api=1&destination=${la},${lo}&travelmode=walking`;
-  }
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+  if (coordValida(lat, lng)) return `https://www.google.com/maps/dir/?api=1&destination=${Number(lat)},${Number(lng)}&travelmode=walking`;
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(String(query || ''))}`;
 }
 function urlMappaSmart(lat, lng, query = '') {
   return isIOS() ? urlAppleMaps(lat, lng, query) : urlGoogleMapsPunto(lat, lng, query);
@@ -40,7 +35,9 @@ function urlMappaSmart(lat, lng, query = '') {
 let leafletMap = null;
 let leafletResizeTimer = null;
 let leafletLayers = {};
+let mapUiState = { poi: true, bagni: false, bus: false, sat: false };
 let gpsWatchId = null;
+let gpsServizioId = null;
 let ultimaPosGps = null;
 let mapAutoFollow = true;
 let geofenceAvvisati = new Set();
@@ -85,7 +82,7 @@ async function fetchOsrmTratto(mode, pts) {
 
   for (const url of endpoints) {
     try {
-      const r = await (typeof fetchConTimeout === 'function' ? fetchConTimeout(url, {}, 8000) : fetch(url));
+      const r = await fetchConTimeout(url, {}, 5000);
       if (!r || !r.ok) continue;
       const j = await r.json();
       const rt = j?.routes?.[0];
@@ -132,14 +129,14 @@ function montaMappaTour(containerId, s, { mostraControlliLayer = true } = {}) {
   const wrap = document.getElementById(containerId);
   if (!wrap || typeof L === 'undefined') return null;
 
-  let showPoi = true, showBagni = false, showBus = false;
+  let showPoi = mapUiState.poi, showBagni = mapUiState.bagni, showBus = mapUiState.bus;
   const gmapsFull = typeof urlGoogleMapsPercorso === 'function' ? urlGoogleMapsPercorso(s) : '';
   wrap.innerHTML = `
     ${mostraControlliLayer ? `<div class="map-bar small">
-      <label class="chk inline"><input type="checkbox" id="mpPoi" checked> ⭐ Miei POI</label>
-      <label class="chk inline"><input type="checkbox" id="mpBagni"> 🚻 Bagni</label>
-      <label class="chk inline"><input type="checkbox" id="mpBus"> 🚌 Stalli Bus</label>
-      <label class="chk inline"><input type="checkbox" id="mpSat"> 🛰️ Satellite</label>
+      <label class="chk inline"><input type="checkbox" id="mpPoi" ${showPoi ? 'checked' : ''}> ⭐ Miei POI</label>
+      <label class="chk inline"><input type="checkbox" id="mpBagni" ${showBagni ? 'checked' : ''}> 🚻 Bagni</label>
+      <label class="chk inline"><input type="checkbox" id="mpBus" ${showBus ? 'checked' : ''}> 🚌 Stalli Bus</label>
+      <label class="chk inline"><input type="checkbox" id="mpSat" ${mapUiState.sat ? 'checked' : ''}> 🛰️ Satellite</label>
       <span id="mpRouteInfo" class="muted"></span>
       <span class="grow"></span>
       <button type="button" class="btn small" id="mpCenter" title="Centra sulla mia posizione GPS">🎯 Centra GPS</button>
@@ -180,7 +177,8 @@ function montaMappaTour(containerId, s, { mostraControlliLayer = true } = {}) {
       }
     }
   });
-  layerStradeAttivo.addTo(map);
+  if (mapUiState.sat) layerSat.addTo(map);
+  else layerStradeAttivo.addTo(map);
 
   map.on('dragstart', () => { mapAutoFollow = false; });
 
@@ -215,7 +213,7 @@ function montaMappaTour(containerId, s, { mostraControlliLayer = true } = {}) {
       <span class="small muted">~${t.durata}' · ${t.coperto ? '🏛️ Al coperto' : '☀️ All\'aperto'}</span>
       ${slot?.ora || slot?.codice ? `<br><span class="small">🎟️ Slot ${esc(slot.ora || '')} ${esc(slot.codice || '')}</span>` : ''}
       ${t.note ? `<br><span class="small">${esc(t.note)}</span>` : ''}
-      <br><a href="${urlMappaSmart(t.lat, t.lng, t.nome)}" target="_blank" rel="noopener">🧭 Indicazioni</a>
+      <br><a href="${esc(urlMappaSmart(t.lat, t.lng, t.nome))}" target="_blank" rel="noopener">🧭 Indicazioni</a>
     `);
   });
 
@@ -288,7 +286,7 @@ function montaMappaTour(containerId, s, { mostraControlliLayer = true } = {}) {
         const ico = POI_CATS[p.cat]?.ico || '⭐';
         L.marker([p.lat, p.lng], {
           icon: creaIconaDiv(`<div class="mk-poi">${ico}</div>`, 'mk-wrap', [26, 26])
-        }).bindPopup(`<b>${ico} ${esc(p.nome)}</b><br><span class="small">${esc(p.note || '')}</span><br><a href="${urlMappaSmart(p.lat, p.lng, p.nome)}" target="_blank" rel="noopener">🧭 Indicazioni</a>`).addTo(grpExtra);
+        }).bindPopup(`<b>${ico} ${esc(p.nome)}</b><br><span class="small">${esc(p.note || '')}</span><br><a href="${esc(urlMappaSmart(p.lat, p.lng, p.nome))}" target="_blank" rel="noopener">🧭 Indicazioni</a>`).addTo(grpExtra);
       });
     }
     zoneTour.forEach(z => {
@@ -298,14 +296,14 @@ function montaMappaTour(containerId, s, { mostraControlliLayer = true } = {}) {
         lz.bagni.forEach(b => {
           L.marker([b.lat, b.lng], {
             icon: creaIconaDiv('<div class="mk-poi">🚻</div>', 'mk-wrap', [26, 26])
-          }).bindPopup(`<b>🚻 ${esc(b.nome)}</b><br><span class="small">${esc(b.note)}</span><br><a href="${urlMappaSmart(b.lat, b.lng, b.nome)}" target="_blank" rel="noopener">🧭 Indicazioni</a>`).addTo(grpExtra);
+          }).bindPopup(`<b>🚻 ${esc(b.nome)}</b><br><span class="small">${esc(b.note)}</span><br><a href="${esc(urlMappaSmart(b.lat, b.lng, b.nome))}" target="_blank" rel="noopener">🧭 Indicazioni</a>`).addTo(grpExtra);
         });
       }
       if (showBus) {
         lz.bus.forEach(b => {
           L.marker([b.lat, b.lng], {
             icon: creaIconaDiv('<div class="mk-poi">🚌</div>', 'mk-wrap', [26, 26])
-          }).bindPopup(`<b>🚌 ${esc(b.nome)}</b><br><span class="small">${esc(b.note)}</span><br><a href="${urlMappaSmart(b.lat, b.lng, b.nome)}" target="_blank" rel="noopener">🧭 Indicazioni</a>`).addTo(grpExtra);
+          }).bindPopup(`<b>🚌 ${esc(b.nome)}</b><br><span class="small">${esc(b.note)}</span><br><a href="${esc(urlMappaSmart(b.lat, b.lng, b.nome))}" target="_blank" rel="noopener">🧭 Indicazioni</a>`).addTo(grpExtra);
         });
       }
     });
@@ -315,10 +313,11 @@ function montaMappaTour(containerId, s, { mostraControlliLayer = true } = {}) {
   if (ultimaPosGps) aggiornaPallinoGps(ultimaPosGps.lat, ultimaPosGps.lng, false);
 
   if (mostraControlliLayer) {
-    document.getElementById('mpPoi').onchange = e => { showPoi = e.target.checked; disegnaExtra(); };
-    document.getElementById('mpBagni').onchange = e => { showBagni = e.target.checked; disegnaExtra(); };
-    document.getElementById('mpBus').onchange = e => { showBus = e.target.checked; disegnaExtra(); };
+    document.getElementById('mpPoi').onchange = e => { showPoi = mapUiState.poi = e.target.checked; disegnaExtra(); };
+    document.getElementById('mpBagni').onchange = e => { showBagni = mapUiState.bagni = e.target.checked; disegnaExtra(); };
+    document.getElementById('mpBus').onchange = e => { showBus = mapUiState.bus = e.target.checked; disegnaExtra(); };
     document.getElementById('mpSat').onchange = e => {
+      mapUiState.sat = e.target.checked;
       if (e.target.checked) { map.removeLayer(layerStradeAttivo); layerSat.addTo(map); }
       else { map.removeLayer(layerSat); layerStradeAttivo.addTo(map); }
     };
@@ -427,8 +426,9 @@ function valutaGeofencePosizione(s, lat, lng) {
 
 function fermaGeofenceTour(silenzioso = false) {
   if (gpsWatchId != null) {
-    navigator.geolocation?.clearWatch(gpsWatchId);
+    try { navigator.geolocation?.clearWatch(gpsWatchId); } catch {}
     gpsWatchId = null;
+    gpsServizioId = null;
     if (!silenzioso) toast('📡 Rilevamento GPS continuo disattivato');
   }
 }
@@ -440,8 +440,13 @@ function toggleGeofenceTour(s, onStatoChange) {
     return;
   }
   if (!navigator.geolocation) { toast('GPS non supportato dal browser'); return; }
+  gpsServizioId = s.id;
   gpsWatchId = navigator.geolocation.watchPosition(
-    pos => valutaGeofencePosizione(s, pos.coords.latitude, pos.coords.longitude),
+    pos => {
+      const live = db.servizi.find(x => x.id === gpsServizioId);
+      if (!live) { fermaGeofenceTour(true); return; }
+      valutaGeofencePosizione(live, pos.coords.latitude, pos.coords.longitude);
+    },
     () => toast('Segnale GPS debole o permesso negato'),
     { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 }
   );
@@ -520,15 +525,22 @@ async function idbEliminaMedia(mediaId) {
 
 async function idbEsportaTuttiMedia() {
   const out = {};
+  mediaMemCache.forEach((v, k) => { if (v) out[k] = v; });
   try {
     const idb = await apriMediaDb();
     await new Promise(resolve => {
       const tx = idb.transaction(MEDIA_STORE, 'readonly');
-      const req = tx.objectStore(MEDIA_STORE).openCursor();
-      req.onsuccess = e => {
-        const cur = e.target.result;
-        if (cur) { out[cur.key] = cur.value; cur.continue(); }
-        else { idb.close(); resolve(); }
+      const store = tx.objectStore(MEDIA_STORE);
+      const req = store.openCursor();
+      req.onsuccess = () => {
+        const cur = req.result;
+        if (cur) {
+          out[cur.key] = cur.value;
+          cur.continue();
+        } else {
+          idb.close();
+          resolve();
+        }
       };
       req.onerror = () => { idb.close(); resolve(); };
     });
@@ -536,18 +548,21 @@ async function idbEsportaTuttiMedia() {
   return out;
 }
 
-async function idbImportaTuttiMedia(mediaObj) {
-  const nonSalvati = [];
-  if (!mediaObj || typeof mediaObj !== 'object') return nonSalvati;
-  for (const [k, v] of Object.entries(mediaObj)) {
-    if (typeof v !== 'string') continue;
-    try {
-      await idbSalvaMedia(k, v);
-    } catch {
-      nonSalvati.push(k);
-    }
-  }
-  return nonSalvati;
+async function idbImportaTuttiMedia(mediaMap) {
+  if (!mediaMap || typeof mediaMap !== 'object') return;
+  const entries = Object.entries(mediaMap).filter(([k, v]) => k && typeof v === 'string' && v.startsWith('data:image/'));
+  entries.forEach(([k, v]) => mediaMemCache.set(k, v));
+  if (!entries.length) return;
+  try {
+    const idb = await apriMediaDb();
+    await new Promise(resolve => {
+      const tx = idb.transaction(MEDIA_STORE, 'readwrite');
+      const store = tx.objectStore(MEDIA_STORE);
+      entries.forEach(([k, v]) => store.put(v, k));
+      tx.oncomplete = () => { idb.close(); resolve(); };
+      tx.onerror = () => { idb.close(); resolve(); };
+    });
+  } catch {}
 }
 
 function tavoleDelSito(idSito) {
@@ -642,6 +657,10 @@ function apriCartelletta(idSito) {
       idbLeggiMedia(cur.mediaId).then(dataUrl => {
         const imgEl = $('#galImg', dlg);
         if (imgEl && dataUrl) imgEl.src = dataUrl;
+        else if (!dataUrl) {
+          const stage = $('#galStage', dlg);
+          if (stage) stage.innerHTML = '<div class="warn small" style="margin:12px">Immagine salvata solo sul dispositivo originale: importa un backup completo o ricaricala qui sotto.</div>';
+        }
       });
     }
 
@@ -779,6 +798,7 @@ function modalePoi(idPoi = null, onSaved = null, coordsIniziali = null) {
 
 // ---------- 5. "Ripasso vocale in cuffia" (SpeechSynthesis) ----------
 let ttsStato = { attivo: false, inPausa: false, rate: 1, frasi: [], idx: 0, titolo: '' };
+let ttsSeq = 0;
 
 function mostraBarraAudio() {
   let bar = document.getElementById('ttsBar');
@@ -811,18 +831,21 @@ function mostraBarraAudio() {
 
 function parlaFraseCorrente() {
   if (!ttsStato.attivo || !window.speechSynthesis) return;
+  const mySeq = ++ttsSeq;
+  ttsStato.inPausa = false;
   window.speechSynthesis.cancel();
   if (ttsStato.idx >= ttsStato.frasi.length) { fermaRipassoVocale(); return; }
   const u = new SpeechSynthesisUtterance(ttsStato.frasi[ttsStato.idx]);
   u.lang = 'it-IT';
   u.rate = ttsStato.rate;
   u.onend = () => {
-    if (!ttsStato.attivo) return;
+    if (mySeq !== ttsSeq || !ttsStato.attivo) return;
     ttsStato.idx++;
     if (ttsStato.idx < ttsStato.frasi.length) parlaFraseCorrente();
     else fermaRipassoVocale();
   };
   u.onerror = e => {
+    if (mySeq !== ttsSeq || !ttsStato.attivo) return;
     if (e?.error === 'canceled' || e?.error === 'interrupted') return;
     fermaRipassoVocale();
     toast('Audio vocale non disponibile su questo dispositivo');
@@ -844,6 +867,7 @@ function avviaRipassoVocale(titolo, testoGrezzo) {
 }
 
 function fermaRipassoVocale() {
+  ttsSeq++;
   ttsStato.attivo = false;
   try { window.speechSynthesis?.cancel(); } catch {}
   mostraBarraAudio();
@@ -917,7 +941,7 @@ function vOspiti(encoded) {
   document.body.classList.add('guest-mode');
   let d = null;
   try { d = JSON.parse(b64UrlDecode(encoded || '')); } catch {}
-  if (!d) {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) {
     app.innerHTML = '<section class="panel"><h2>Link non valido</h2><p class="muted">Richiedi nuovamente il codice QR alla tua guida.</p></section>';
     return;
   }
@@ -931,16 +955,17 @@ function vOspiti(encoded) {
   };
   const LBL = i18n[d.l] || i18n.Inglese;
 
-  const tappe = (d.s || []).map(item => {
+  const tappe = (Array.isArray(d.s) ? d.s : []).map(item => {
     if (typeof item === 'string') {
       const st = DEFAULT_DB.siti.find(x => x.id === item) || sito(item);
       return st ? { nome: st.nome, lat: st.lat, lng: st.lng, zona: st.zona } : { nome: item };
     }
-    return { nome: item[0], lat: item[1], lng: item[2] };
-  });
+    if (Array.isArray(item)) return { nome: String(item[0] || ''), lat: item[1], lng: item[2] };
+    return null;
+  }).filter(x => x && x.nome);
 
-  const m = d.m; // [luogo, ora, lat, lng]
-  const mQuery = m ? (m[0] || '') + (tappe[0]?.zona ? ', ' + tappe[0].zona : ', Sicilia') : '';
+  const m = Array.isArray(d.m) ? d.m : null; // [luogo, ora, lat, lng]
+  const mQuery = m ? (String(m[0] || '') + (tappe[0]?.zona ? ', ' + tappe[0].zona : ', Sicilia')) : '';
 
   app.innerHTML = `
     <div class="tour">
@@ -951,7 +976,7 @@ function vOspiti(encoded) {
           <div class="small muted">${esc(LBL.guide)}</div>
           <b class="big-t">${esc(d.g || '')}</b>
           ${d.p ? `<div class="row wrap" style="margin-top:8px">
-            <a class="btn primary" target="_blank" href="https://wa.me/${telWa(d.p)}">💬 ${esc(LBL.wa)}</a>
+            <a class="btn primary" target="_blank" rel="noopener" href="https://wa.me/${telWa(d.p)}">💬 ${esc(LBL.wa)}</a>
             <a class="btn" href="${telLink(d.p)}">📞 ${esc(LBL.call)}</a>
           </div>` : ''}
         </div>` : ''}

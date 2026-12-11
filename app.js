@@ -56,7 +56,6 @@ function migrate(d) {
   d.profilo = { ...structuredClone(DEFAULT_DB.profilo), ...(d.profilo || {}) };
   d.profilo.tariffe = { ...DEFAULT_DB.profilo.tariffe, ...(d.profilo.tariffe || {}) };
   d.seq ??= 1;
-  d.seqFatt ??= 1;
   return d;
 }
 function save({ skipCloud = false } = {}) {
@@ -155,7 +154,7 @@ const minuti = hhmm => { const [h, m] = (hhmm || '09:00').split(':').map(Number)
 const intervallo = s => { const a = minuti(s.ora); return [a, a + durataOre(s) * 60]; };
 const oraFine = s => { const e = intervallo(s)[1]; return String(Math.floor(e / 60) % 24).padStart(2, '0') + ':' + String(e % 60).padStart(2, '0'); };
 const attivo = s => s.stato !== 'annullata';
-const validoContabile = s => attivo(s) || Boolean(s.isPenale && numOr(s.penalePct, 50) > 0);
+const validoContabile = s => ['confermata', 'svolta', 'fatturata', 'pagata'].includes(s.stato) || (s.stato === 'annullata' && Boolean(s.isPenale && numOr(s.penalePct, 50) > 0));
 const occupaAgenda = s => attivo(s) && !s.isPenale; // una cancellazione con penale si fattura ma libera lo slot in agenda
 
 function intervalloAssolutoMin(s) {
@@ -247,36 +246,25 @@ function formData(form) {
   return o;
 }
 
-function card(s, { azioni = false } = {}) {
+function card(s) {
   const ag = agenzia(s.agenziaId);
   const c = conflitti(s);
   const titolo = s.titolo || percorsoTesto(s) || 'Itinerario da definire';
   const stCls = esc(s.stato || 'nuova');
-  const body = `
+  return `<a class="card st-${stCls}" href="#/servizio/${esc(s.id)}">
     <div class="card-h"><strong>${fmtData(s.data)} · ${esc(s.ora)}–${oraFine(s)}</strong><span class="badge b-${stCls}">${s.isPenale ? `⚖️ Penale ${numOr(s.penalePct, 50)}% · ` : ''}${esc(statoLabel(s.stato))}</span></div>
     <div>${esc(ag?.nome || '— agenzia non indicata')} · ${s.pax || '?'} pax · ${esc(s.lingua || '')}${s.whispers && s.whispers !== 'nessuno' ? ' · 🎧' : ''}</div>
     <div class="muted">${esc(titolo)}</div>
-    ${c.length ? `<div class="warn">⚠️ Si sovrappone a ${c.length} altro/i servizio/i</div>` : ''}`;
-  if (!azioni) return `<a class="card st-${stCls}" href="#/servizio/${esc(s.id)}">${body}</a>`;
-  return `<div class="card st-${stCls}">
-    <a href="#/servizio/${esc(s.id)}" style="text-decoration:none;color:inherit;display:flex;flex-direction:column;gap:5px">${body}</a>
-    <div class="row wrap" style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--line);align-items:center">
-      <select class="sel-stato-rapido" data-stato-serv="${esc(s.id)}" aria-label="Cambia stato" style="width:auto;min-height:0;padding:4px 8px;font-size:.85rem">
-        ${STATI.map(st => `<option value="${esc(st.k)}" ${st.k === s.stato ? 'selected' : ''}>${esc(st.l)}</option>`).join('')}
-      </select>
-      <a class="btn small" href="#/servizio/${esc(s.id)}">✏️ Modifica</a>
-      <a class="btn small" href="#/fattura/${esc(s.id)}">🧾 Fattura</a>
-      <button type="button" class="btn small danger" data-del-serv="${esc(s.id)}">🗑 Elimina</button>
-    </div>
-  </div>`;
+    ${c.length ? `<div class="warn">⚠️ Si sovrappone a ${c.length} altro/i servizio/i</div>` : ''}
+  </a>`;
 }
-const lista = (arr, vuoto = 'Nessun servizio', opts = {}) => arr.length ? `<div class="cards">${arr.map(s => card(s, opts)).join('')}</div>` : `<p class="muted">${vuoto}</p>`;
+const lista = (arr, vuoto = 'Nessun servizio') => arr.length ? `<div class="cards">${arr.map(card).join('')}</div>` : `<p class="muted">${vuoto}</p>`;
 
 // ---------- Router ----------
 let filtroAgenziaPendente = null;
 const routes = {
   dashboard: vDashboard, richieste: vRichieste, agenda: vAgenda, agenzie: vAgenzie,
-  siti: vSiti, impostazioni: vImpostazioni, servizio: vServizio, preventivo: vPreventivo, fattura: vFattura,
+  siti: vSiti, impostazioni: vImpostazioni, servizio: vServizio, preventivo: vPreventivo,
   tour: p => vTour(p), // definita in tour.js
   statistiche: p => vStatistiche(p), // definita in extra.js
   ospiti: p => vOspiti(p) // definita in tourforge_plus.js (vista sola lettura per i turisti via QR)
@@ -292,10 +280,9 @@ function render() {
   }
   const route = routes[r] ? r : 'dashboard';
   if (typeof fermaDettaturaAttiva === 'function') fermaDettaturaAttiva();
-  window._formSporco = false;
   if (route !== 'tour' && typeof fermaGeofenceTour === 'function') fermaGeofenceTour(true);
   if (route !== 'ospiti') document.body.classList.remove('guest-mode');
-  $$('.tabs a').forEach(a => a.classList.toggle('active', a.dataset.route === route || (['servizio', 'preventivo', 'fattura'].includes(route) && a.dataset.route === 'richieste')));
+  $$('.tabs a').forEach(a => a.classList.toggle('active', a.dataset.route === route || (route === 'servizio' && a.dataset.route === 'richieste')));
   try { $('.tabs a.active')?.scrollIntoView({ inline: 'center', block: 'nearest' }); } catch {}
   window.scrollTo(0, 0);
   routes[route](p);
@@ -372,8 +359,7 @@ function caricaEsempio() {
 }
 
 // ---------- Elenco richieste ----------
-let richiestePassatiOn = true;
-function vRichieste(filtro, { keepQ = '', keepAg = '' } = {}) {
+function vRichieste(filtro) {
   const f = filtro || 'tutte';
   app.innerHTML = `
     <div class="panel">
@@ -388,51 +374,23 @@ function vRichieste(filtro, { keepQ = '', keepAg = '' } = {}) {
     </div>
     <div id="out"></div>`;
   const out = $('#out');
-  $('#fPassati').checked = richiestePassatiOn;
-  if (keepQ) $('#q').value = keepQ;
-  if (keepAg && db.agenzie.some(a => a.id === keepAg)) $('#fAg').value = keepAg;
+  // Per stati "amministrativi" mostra di default anche i passati
+  if (['svolta', 'fatturata', 'pagata', 'annullata'].includes(f)) $('#fPassati').checked = true;
   if (filtroAgenziaPendente && db.agenzie.some(a => a.id === filtroAgenziaPendente)) {
     $('#fAg').value = filtroAgenziaPendente;
     $('#fPassati').checked = true;
-    richiestePassatiOn = true;
   }
   filtroAgenziaPendente = null;
   const draw = () => {
     const q = $('#q').value.toLowerCase().trim();
     const ag = $('#fAg').value;
     const passati = $('#fPassati').checked;
-    richiestePassatiOn = passati;
-    const oggiCur = oggiISO();
-    let arr = db.servizi.filter(s => (f === 'tutte' || s.stato === f) && (!ag || s.agenziaId === ag) && (passati || s.data >= oggiCur));
+    const oggi = oggiISO();
+    let arr = db.servizi.filter(s => (f === 'tutte' || s.stato === f) && (!ag || s.agenziaId === ag) && (passati || s.data >= oggi));
     if (q) arr = arr.filter(s => [agenzia(s.agenziaId)?.nome, s.puntoIncontro, s.rifAgenzia, s.note, s.titolo, s.contatto, s.testoOriginale, percorsoTesto(s)].join(' ').toLowerCase().includes(q));
     arr.sort(ordinaPerData);
     if (passati) arr.reverse();
-    out.innerHTML = lista(arr, 'Nessuna richiesta con questi filtri', { azioni: true });
-    $$('[data-stato-serv]', out).forEach(selEl => selEl.addEventListener('change', () => {
-      const idSt = selEl.dataset.statoServ;
-      const sv = db.servizi.find(x => x.id === idSt);
-      if (!sv) return;
-      const nuovoStato = selEl.value;
-      sv.stato = nuovoStato;
-      if (nuovoStato === 'pagata' && !sv.dataPagamento) sv.dataPagamento = oggiISO();
-      if (nuovoStato === 'fatturata' && !sv.dataFattura) sv.dataFattura = oggiISO();
-      sv.aggiornato = new Date().toISOString();
-      const keep = { keepQ: $('#q').value, keepAg: $('#fAg').value };
-      if (save() === false) { vRichieste(f, keep); return; }
-      toast(`Stato aggiornato: ${statoLabel(nuovoStato)}`);
-      vRichieste(f, keep);
-    }));
-    $$('[data-del-serv]', out).forEach(btn => btn.addEventListener('click', () => {
-      const idDel = btn.dataset.delServ;
-      const sv = db.servizi.find(x => x.id === idDel);
-      if (!sv) return;
-      if (!confirm(`Eliminare definitivamente il servizio del ${fmtData(sv.data)} (${agenzia(sv.agenziaId)?.nome || sv.titolo || 'senza agenzia'})?`)) return;
-      const keep = { keepQ: $('#q').value, keepAg: $('#fAg').value };
-      db.servizi = db.servizi.filter(x => x.id !== idDel);
-      if (save() === false) return;
-      toast('Servizio eliminato');
-      vRichieste(f, keep);
-    }));
+    out.innerHTML = lista(arr, 'Nessuna richiesta con questi filtri');
   };
   $('#q').oninput = draw;
   $('#fAg').onchange = draw;
@@ -465,7 +423,7 @@ function vServizio(id) {
       <section class="panel">
         <div class="row between"><h2>${nuovo ? 'Nuova richiesta' : 'Servizio'}</h2>
           <div class="row wrap">
-            ${!nuovo ? `<a class="btn primary" href="#/tour/${s.id}">🚶 Modalità tour</a><a class="btn" href="#/preventivo/${s.id}">📄 Preventivo</a><a class="btn" href="#/fattura/${s.id}">🧾 Fattura</a><button type="button" class="btn" id="btnVigiliaServ">📲 Vigilia</button><button type="button" class="btn" id="btnDup">⧉ Duplica</button>` : ''}
+            ${!nuovo ? `<a class="btn primary" href="#/tour/${s.id}">🚶 Modalità tour</a><a class="btn" href="#/preventivo/${s.id}">📄 Preventivo</a><button type="button" class="btn" id="btnVigiliaServ">📲 Vigilia</button><button type="button" class="btn" id="btnDup">⧉ Duplica</button>` : ''}
             <button class="btn ${nuovo ? 'primary' : ''}" type="submit">💾 Salva</button>
           </div>
         </div>
@@ -721,17 +679,16 @@ function vServizio(id) {
   };
 
   let formDirty = false;
-  const setDirty = v => { formDirty = v; window._formSporco = v; };
-  form.addEventListener('input', e => { setDirty(true); if (!e.target.dataset.slotOra && !e.target.dataset.slotCod) upd(); });
-  form.addEventListener('change', e => { setDirty(true); if (!e.target.dataset.slotOra && !e.target.dataset.slotCod) upd(); });
-  $$('a[href^="#/tour/"], a[href^="#/preventivo/"], a[href^="#/fattura/"]', form).forEach(a => a.addEventListener('click', e => {
+  form.addEventListener('input', e => { formDirty = true; if (!e.target.dataset.slotOra && !e.target.dataset.slotCod) upd(); });
+  form.addEventListener('change', e => { formDirty = true; if (!e.target.dataset.slotOra && !e.target.dataset.slotCod) upd(); });
+  $$('a[href^="#/tour/"], a[href^="#/preventivo/"]', form).forEach(a => a.addEventListener('click', e => {
     if (!formDirty) return;
     e.preventDefault();
     if (confirm('Hai modifiche non salvate. Vuoi salvarle prima di proseguire?')) {
-      if (salvaServizio(false) === false) return;
+      salvaServizio(false);
       location.hash = a.getAttribute('href');
     } else if (confirm('Proseguire senza salvare? Le modifiche andranno perse.')) {
-      setDirty(false);
+      formDirty = false;
       location.hash = a.getAttribute('href');
     }
   }));
@@ -794,7 +751,7 @@ function vServizio(id) {
         }
       }
       upd();
-      setDirty(true);
+      formDirty = true;
       toast('🪄 Campi compilati automaticamente! Controlla e salva.');
     } catch (e) {
       alert(e.message);
@@ -806,7 +763,7 @@ function vServizio(id) {
     if (!pk) return;
     tappe = pk.tappe.filter(id => sito(id));
     delete s.tappePrePioggia;
-    setDirty(true);
+    formDirty = true;
     $$('[data-sito]', form).forEach(cb => { cb.checked = tappe.includes(cb.dataset.sito); });
     if (!form.elements['titolo'].value.trim()) form.elements['titolo'].value = pk.titolo;
     form.elements['durata'].value = pk.durata;
@@ -907,7 +864,7 @@ function vServizio(id) {
   $('#btnDup')?.addEventListener('click', () => {
     const base = { ...structuredClone(s), ...structuredClone(read()) };
     const copia = {
-      ...base, id: uid(), stato: 'nuova', numPrev: '', dataPrev: '', numFattura: '', dataFattura: '', dataPagamento: '', tipoFattura: undefined, includiSpeseFattura: undefined,
+      ...base, id: uid(), stato: 'nuova', numPrev: '', dataPrev: '', numFattura: '', dataFattura: '', dataPagamento: '',
       tour: undefined, tappePrePioggia: undefined, aggiornato: undefined, isPenale: false,
       slots: Object.fromEntries(Object.entries(base.slots || {}).map(([k, v]) => [k, { ora: v?.ora || '' }]).filter(([, v]) => v.ora)),
       appuntiAI: structuredClone(s.appuntiAI || []),
@@ -940,13 +897,12 @@ function vServizio(id) {
     const idx = db.servizi.findIndex(x => x.id === s.id);
     if (idx < 0) { s.creato = s.creato || s.aggiornato; db.servizi.push(s); }
     else db.servizi[idx] = s;
-    if (save() === false) return false;
-    setDirty(false);
+    save();
+    formDirty = false;
     toast('Salvato ✔');
     if (rerender) {
       if (nuovo) location.hash = '#/servizio/' + s.id; else render();
     }
-    return true;
   };
   form.addEventListener('submit', e => {
     e.preventDefault();
@@ -1049,262 +1005,6 @@ function vPreventivo(id) {
     catch { prompt('Copia il testo:', testo); }
   });
   $('#btnSegna')?.addEventListener('click', () => { s.stato = 'preventivata'; save(); toast('Segnato come preventivato'); render(); });
-}
-
-// ---------- Fattura di cortesia / Pro-forma stampabile ----------
-function vFattura(id) {
-  const s = db.servizi.find(x => x.id === id);
-  if (!s) { app.innerHTML = '<p class="panel">Servizio non trovato.</p>'; return; }
-  db.seqFatt ??= 1;
-  const numBozza = () => s.numFattura || `${new Date().getFullYear()}/${String(db.seqFatt).padStart(3, '0')}`;
-  const dataBozza = () => s.dataFattura || oggiISO();
-  const assegnaProgressivo = () => {
-    if (!s.numFattura) s.numFattura = `${new Date().getFullYear()}/${String(db.seqFatt++).padStart(3, '0')}`;
-    if (!s.dataFattura) s.dataFattura = oggiISO();
-  };
-  const p = db.profilo, ag = agenzia(s.agenziaId), c = calcola(s);
-  const speseTour = (s.tour?.spese || []).filter(x => num(x.importo) > 0);
-  const totSpeseTour = speseTour.reduce((a, x) => a + num(x.importo), 0);
-  const profiloIncompleto = !p.nome;
-  const oggi = oggiISO();
-
-  let tipoDoc = s.tipoFattura === 'proforma' ? 'proforma' : 'cortesia';
-  let includiSpese = s.includiSpeseFattura === true && totSpeseTour > 0;
-
-  const draw = () => {
-    const numF = numBozza();
-    const dataF = dataBozza();
-    const scad = scadenzaPagamento({ ...s, dataFattura: dataF });
-    const scaduta = Boolean(s.stato === 'fatturata' && scad && scad < oggi);
-    const rimborso = includiSpese ? totSpeseTour : 0;
-    const totDoc = c.totale + rimborso;
-    const nettoDoc = c.netto + rimborso;
-    const titoloDoc = tipoDoc === 'proforma' ? 'AVVISO DI PARCELLA / PRO-FORMA' : 'FATTURA DI CORTESIA';
-    const causale = `${tipoDoc === 'proforma' ? 'Pro-forma' : 'Fattura'} n. ${numF} del ${fmtData(dataF)} - ${s.titolo || 'Servizio guida'}${s.rifAgenzia ? ' (rif. ' + s.rifAgenzia + ')' : ''}`;
-    const descRiga = `Servizio di visita guidata del ${fmtData(s.data)} (${s.ora}–${oraFine(s)})${s.titolo ? ' – ' + s.titolo : ''}${s.pax ? `, ${s.pax} pax` : ''}${s.lingua ? `, lingua ${s.lingua}` : ''}${s.rifAgenzia ? ` [Rif. ${s.rifAgenzia}]` : ''}`;
-
-    const testoEmail = () => [
-      `Gentile ${ag?.referente || ag?.nome || 'Cliente'},`,
-      '',
-      `in allegato trasmettiamo ${tipoDoc === 'proforma' ? 'l\'avviso di parcella / pro-forma' : 'la copia di cortesia della fattura'} n. ${numF} del ${fmtData(dataF)} relativa al servizio del ${fmtData(s.data)}${s.rifAgenzia ? ' (Vs. rif. ' + s.rifAgenzia + ')' : ''}.`,
-      tipoDoc === 'cortesia' ? 'La fattura elettronica ufficiale è stata / verrà trasmessa tramite Sistema di Interscambio (SDI).' : '',
-      '',
-      `Importo da corrispondere: ${eur(c.ritenuta ? nettoDoc : totDoc)}`,
-      scad ? `Scadenza pagamento: ${fmtData(scad)}` : '',
-      p.iban ? `IBAN: ${p.iban}` : '',
-      `Causale: ${causale}`,
-      '',
-      'Cordiali saluti,',
-      p.nome || '',
-      p.telefono || ''
-    ].filter((r, i, a) => r !== '' || (i > 0 && a[i - 1] !== '')).join('\n');
-
-    const testoWa = () => [
-      `🧾 ${tipoDoc === 'proforma' ? 'Pro-forma' : 'Fattura'} n. ${numF} del ${fmtData(dataF)}`,
-      `📅 Servizio: ${fmtData(s.data)} – ${s.titolo || percorsoTesto(s) || 'Visita guidata'}${s.rifAgenzia ? ' (rif. ' + s.rifAgenzia + ')' : ''}`,
-      `💶 Importo: ${eur(c.ritenuta ? nettoDoc : totDoc)}`,
-      scad ? `⏳ Scadenza: ${fmtData(scad)}` : '',
-      p.iban ? `🏦 IBAN: ${p.iban}` : '',
-      `📝 Causale: ${causale}`,
-      p.nome ? `\n${p.nome}` : ''
-    ].filter(Boolean).join('\n');
-
-    const testoSdi = () => [
-      '=== DATI PER FATTURA ELETTRONICA (SDI) ===',
-      `Numero: ${numF} | Data: ${dataF}`,
-      `Cliente: ${ag?.nome || '—'}`,
-      `P.IVA / SDI: ${ag?.piva || '—'}`,
-      s.rifAgenzia ? `Rif. pratica / Ordine: ${s.rifAgenzia}` : '',
-      '--- RIGA PRESTAZIONE ---',
-      `Descrizione: ${descRiga}`,
-      `Imponibile: ${c.imponibile.toFixed(2).replace('.', ',')} EUR`,
-      c.regime === 'ordinario'
-        ? `IVA ${c.ivaPct}%: ${c.iva.toFixed(2).replace('.', ',')} EUR`
-        : (c.regime === 'forfettario' ? 'Natura IVA: N2.2 (Regime forfettario L. 190/2014)' : 'Natura IVA: N2.2 / Esente'),
-      c.bollo ? `Bollo virtuale: 2,00 EUR (art. 6 DM 17/06/2014)` : '',
-      c.ritenuta ? `Ritenuta d'acconto ${c.ritenutaPct}%: -${c.ritenuta.toFixed(2).replace('.', ',')} EUR` : '',
-      ...(rimborso ? [
-        '--- RIGA RIMBORSO SPESE (ART. 15) ---',
-        `Descrizione: Rimborso spese anticipate documentate (${speseTour.map(x => x.desc).join(', ')})`,
-        `Importo: ${rimborso.toFixed(2).replace('.', ',')} EUR | Natura IVA: N1 (escluso art. 15 DPR 633/72)`
-      ] : []),
-      '--- PAGAMENTO ---',
-      `Totale documento: ${totDoc.toFixed(2).replace('.', ',')} EUR`,
-      c.ritenuta ? `Netto a pagare: ${nettoDoc.toFixed(2).replace('.', ',')} EUR` : '',
-      scad ? `Scadenza: ${scad}` : '',
-      p.iban ? `IBAN: ${p.iban}` : ''
-    ].filter(Boolean).join('\n');
-
-    const testoSollecito = () => [
-      `Gentile ${ag?.referente || ag?.nome || 'Cliente'},`,
-      '',
-      `con la presente segnaliamo cortesemente che risulta ancora in attesa di riscontro il pagamento della fattura n. ${numF} del ${fmtData(dataF)} (servizio del ${fmtData(s.data)}${s.rifAgenzia ? ', rif. ' + s.rifAgenzia : ''}), scaduta il ${fmtData(scad)}.`,
-      '',
-      `Importo dovuto: ${eur(c.ritenuta ? nettoDoc : totDoc)}`,
-      p.iban ? `IBAN: ${p.iban}` : '',
-      `Causale: ${causale}`,
-      '',
-      'Qualora il bonifico fosse già stato disposto, Vi preghiamo di non tenere conto della presente.',
-      'Ringraziando per la collaborazione, porgiamo cordiali saluti.',
-      p.nome || '',
-      p.telefono || ''
-    ].filter((r, i, a) => r !== '' || (i > 0 && a[i - 1] !== '')).join('\n');
-
-    app.innerHTML = `
-    <div class="panel no-print">
-      <div class="row between">
-        <a class="btn" href="#/servizio/${esc(s.id)}">← Torna al servizio</a>
-        <div class="row wrap">
-          <button type="button" class="btn primary" onclick="window.print()">🖨️ Stampa / Salva PDF</button>
-          <button type="button" class="btn" id="btnFattSdi">📋 Copia dati per SDI</button>
-          <a class="btn" id="btnFattMail" href="#">✉️ Apri Email pronta</a>
-          ${ag?.telefono ? `<a class="btn" id="btnFattWa" target="_blank" rel="noopener" href="#">💬 Invia su WhatsApp</a>` : `<button type="button" class="btn" id="btnFattCopyWa">💬 Copia testo WhatsApp</button>`}
-        </div>
-      </div>
-      <div class="row wrap" style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);align-items:center">
-        <label class="f" style="margin:0;min-width:190px"><span>Tipo documento</span>
-          <select id="selTipoFatt">
-            <option value="cortesia" ${tipoDoc === 'cortesia' ? 'selected' : ''}>Fattura di cortesia</option>
-            <option value="proforma" ${tipoDoc === 'proforma' ? 'selected' : ''}>Avviso di parcella / Pro-forma</option>
-          </select>
-        </label>
-        <label class="f" style="margin:0;min-width:130px"><span>N° fattura</span><input id="inpFattNum" value="${esc(numF)}"></label>
-        <label class="f" style="margin:0;min-width:140px"><span>Data fattura</span><input id="inpFattData" type="date" value="${esc(dataF)}"></label>
-        ${totSpeseTour > 0 ? `<label class="chk" style="margin:14px 0 0"><input type="checkbox" id="chkFattSpese" ${includiSpese ? 'checked' : ''}> Includi spese tour (${eur(totSpeseTour)}, art. 15)</label>` : ''}
-        <span class="grow"></span>
-        ${s.stato !== 'fatturata' && s.stato !== 'pagata' ? `<button type="button" class="btn" id="btnSegnaFatt">✔ Segna come Fatturata</button>` : ''}
-        ${s.stato !== 'pagata' ? `<button type="button" class="btn primary" id="btnSegnaPag">💶 Segna come Pagata</button>` : `<span class="badge b-pagata">✔ Pagata${s.dataPagamento ? ' il ' + fmtData(s.dataPagamento) : ''}</span>`}
-      </div>
-    </div>
-
-    ${scaduta ? `<div class="panel warnbox no-print row between">
-      <span>⚠️ <b>Fattura scaduta il ${fmtData(scad)}</b> · Importo ${eur(c.ritenuta ? nettoDoc : totDoc)}</span>
-      <div class="row wrap">
-        ${ag?.email ? `<a class="btn primary small" id="btnSollMail" href="#">🔔 Sollecito via Email</a>` : ''}
-        ${ag?.telefono ? `<a class="btn small" id="btnSollWa" target="_blank" rel="noopener" href="#">🔔 Sollecito WhatsApp</a>` : ''}
-        <button type="button" class="btn small" id="btnSollCopy">📋 Copia sollecito</button>
-      </div>
-    </div>` : ''}
-
-    ${profiloIncompleto ? '<div class="panel warnbox no-print">Compila il tuo <a href="#/impostazioni">profilo</a> per avere intestazione, P.IVA e IBAN nella fattura.</div>' : ''}
-
-    <article class="doc">
-      <header class="doc-h">
-        <div>
-          <h1>${esc(p.nome || 'Nome Guida')}</h1>
-          <div>Guida turistica abilitata${p.tesserino ? ' · Tesserino n. ' + esc(p.tesserino) : ''}</div>
-          <div>${[p.piva && 'P.IVA ' + esc(p.piva), p.cf && 'C.F. ' + esc(p.cf)].filter(Boolean).join(' · ')}</div>
-          <div>${[esc(p.telefono), esc(p.email)].filter(Boolean).join(' · ')}</div>
-        </div>
-        <div class="right">
-          <h2>${titoloDoc}</h2>
-          <div>N. <b>${esc(numF)}</b></div>
-          <div>del ${fmtData(dataF)}</div>
-        </div>
-      </header>
-      <section class="doc-to">
-        <div class="muted">Spett.le</div>
-        <b>${esc(ag?.nome || '—')}</b>
-        ${ag?.referente ? `<div>c.a. ${esc(ag.referente)}</div>` : ''}
-        ${ag?.piva ? `<div>P.IVA / Cod. SDI: <b>${esc(ag.piva)}</b></div>` : ''}
-        ${s.rifAgenzia ? `<div>Vs. rif.: ${esc(s.rifAgenzia)}</div>` : ''}
-      </section>
-      <section>
-        <h3>Dettaglio prestazione</h3>
-        <table class="kv">
-          <tr><td>Servizio</td><td>${esc(s.titolo || 'Servizio di visita guidata')}</td></tr>
-          <tr><td>Data e orario</td><td>${fmtData(s.data)} · ${esc(s.ora)}–${oraFine(s)} (${s.durata === 'intera' ? 'giornata intera' : 'mezza giornata'}${num(s.oreExtra) ? ` + ${s.oreExtra}h extra` : ''})</td></tr>
-          <tr><td>Gruppo</td><td>${s.pax || '—'} pax · Lingua ${esc(s.lingua)}</td></tr>
-          ${s.tappe?.length ? `<tr><td>Itinerario</td><td>${esc(percorsoTesto(s))}</td></tr>` : ''}
-        </table>
-      </section>
-      <section>
-        <table class="tot doc-tot">
-          <tr><td>Servizio guida – ${s.durata === 'intera' ? 'giornata intera' : 'mezza giornata'}</td><td>${eur(c.base)}</td></tr>
-          ${c.extra ? `<tr><td>Ore aggiuntive (${s.oreExtra})</td><td>${eur(c.extra)}</td></tr>` : ''}
-          ${c.lingua ? `<tr><td>Supplemento lingua ${esc(s.lingua)}</td><td>${eur(c.lingua)}</td></tr>` : ''}
-          ${c.festivo ? `<tr><td>Maggiorazione festiva</td><td>${eur(c.festivo)}</td></tr>` : ''}
-          ${s.isPenale ? `<tr><td>Applicazione penale cancellazione (${c.pctPenale}%)</td><td>${eur(c.guida - c.guidaPiena)}</td></tr>` : ''}
-          ${c.whispers ? `<tr><td>Noleggio radioguide (whispers)</td><td>${eur(c.whispers)}</td></tr>` : ''}
-          ${s.ingressiInclusi && !s.isPenale ? `<tr><td>Biglietti d'ingresso (${s.pax} pax)</td><td>${eur(c.ingressi)}</td></tr>` : ''}
-          ${haPrezzoManuale(s) && num(s.prezzoManuale) !== c.calcolato ? `<tr><td>Adeguamento prezzo concordato</td><td>${eur(c.imponibile - c.calcolato)}</td></tr>` : ''}
-          ${c.iva ? `<tr><td>IVA (${c.ivaPct}%)</td><td>${eur(c.iva)}</td></tr>` : ''}
-          ${c.bollo ? `<tr><td>Imposta di bollo virtuale</td><td>${eur(c.bollo)}</td></tr>` : ''}
-          ${includiSpese ? speseTour.map(x => `<tr><td>Rimborso spese anticipate (art. 15 DPR 633/72): ${esc(x.desc)}</td><td>${eur(x.importo)}</td></tr>`).join('') : ''}
-          <tr class="big"><td>TOTALE DOCUMENTO</td><td>${eur(totDoc)}</td></tr>
-          ${c.ritenuta ? `<tr><td>Ritenuta d'acconto (${c.ritenutaPct}%)</td><td>−${eur(c.ritenuta)}</td></tr><tr class="big"><td>NETTO A PAGARE</td><td>${eur(nettoDoc)}</td></tr>` : ''}
-        </table>
-        <p class="small muted">${
-          c.regime === 'forfettario'
-            ? 'Operazione effettuata ai sensi dell\'art. 1, commi 54-89, L. 190/2014 (Regime forfettario) – franchigia da IVA e non soggetta a ritenuta d\'acconto.' + (c.imponibile > 77.47 ? ' Imposta di bollo da € 2,00 assolta in modo virtuale ai sensi del DM 17/06/2014.' : '')
-            : c.regime === 'ritenuta'
-              ? 'Prestazione soggetta a ritenuta d\'acconto.' + (c.imponibile > 77.47 ? ' Imposta di bollo da € 2,00 ove dovuta.' : '')
-              : 'Importi con IVA ordinaria come da riepilogo.'
-        }</p>
-        <p class="small muted">${tipoDoc === 'proforma'
-          ? 'Il presente documento non costituisce fattura fiscale ai sensi dell\'art. 21 DPR 633/72. La fattura elettronica verrà emessa al ricevimento del pagamento.'
-          : 'Copia di cortesia priva di valenza fiscale ai sensi dell\'art. 21 DPR 633/72. L\'originale elettronico è trasmesso tramite Sistema di Interscambio (SDI).'
-        }</p>
-      </section>
-      <section class="small" style="margin-top:14px;padding-top:10px;border-top:1px solid var(--line)">
-        <h4>Modalità di pagamento</h4>
-        ${scad ? `<div>Scadenza pagamento: <b>${fmtData(scad)}</b></div>` : ''}
-        ${p.iban ? `<div>Bonifico bancario su IBAN: <b>${esc(p.iban)}</b>${p.nome ? ` (Intestato a ${esc(p.nome)})` : ''}</div>` : ''}
-        <div>Causale consigliata: <b>${esc(causale)}</b></div>
-      </section>
-    </article>`;
-
-    $('#selTipoFatt').onchange = e => { tipoDoc = e.target.value; s.tipoFattura = tipoDoc; save(); draw(); };
-    $('#inpFattNum').onchange = e => { s.numFattura = e.target.value.trim(); save(); draw(); };
-    $('#inpFattData').onchange = e => { s.dataFattura = e.target.value; save(); draw(); };
-    $('#chkFattSpese')?.addEventListener('change', e => { includiSpese = e.target.checked; s.includiSpeseFattura = includiSpese; save(); draw(); });
-
-    $('#btnFattSdi').onclick = async () => {
-      const t = testoSdi();
-      try { await navigator.clipboard.writeText(t); toast('📋 Dati SDI copiati negli appunti'); }
-      catch { prompt('Copia i dati SDI:', t); }
-    };
-    $('#btnFattMail').onclick = e => {
-      const subj = `${tipoDoc === 'proforma' ? 'Avviso di parcella' : 'Fattura di cortesia'} n. ${numF} – ${s.titolo || 'Servizio guida'} ${fmtData(s.data)}`;
-      e.currentTarget.href = `mailto:${String(ag?.email || '').trim()}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(testoEmail())}`;
-    };
-    $('#btnFattWa')?.addEventListener('click', e => {
-      e.currentTarget.href = waLink(ag.telefono, testoWa());
-    });
-    $('#btnFattCopyWa')?.addEventListener('click', async () => {
-      const t = testoWa();
-      try { await navigator.clipboard.writeText(t); toast('💬 Testo copiato per WhatsApp'); }
-      catch { prompt('Copia il testo:', t); }
-    });
-    $('#btnSegnaFatt')?.addEventListener('click', () => {
-      assegnaProgressivo();
-      s.stato = 'fatturata';
-      s.aggiornato = new Date().toISOString();
-      if (save() === false) return;
-      toast('Segnato come Fatturata ✔'); draw();
-    });
-    $('#btnSegnaPag')?.addEventListener('click', () => {
-      assegnaProgressivo();
-      s.stato = 'pagata';
-      if (!s.dataPagamento) s.dataPagamento = oggiISO();
-      s.aggiornato = new Date().toISOString();
-      if (save() === false) return;
-      toast('Segnato come Pagata 💶'); draw();
-    });
-    $('#btnSollMail')?.addEventListener('click', e => {
-      const subj = `Sollecito cortese pagamento fattura n. ${numF} del ${fmtData(dataF)}`;
-      e.currentTarget.href = `mailto:${String(ag.email || '').trim()}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(testoSollecito())}`;
-    });
-    $('#btnSollWa')?.addEventListener('click', e => {
-      e.currentTarget.href = waLink(ag.telefono, testoSollecito());
-    });
-    $('#btnSollCopy')?.addEventListener('click', async () => {
-      const t = testoSollecito();
-      try { await navigator.clipboard.writeText(t); toast('🔔 Testo sollecito copiato'); }
-      catch { prompt('Copia il sollecito:', t); }
-    });
-  };
-  draw();
 }
 
 // ---------- Agenda mensile ----------
@@ -1697,7 +1397,7 @@ function vImpostazioni() {
       <button class="btn" type="button" id="btnForceUpdate">🔄 Aggiorna versione app</button>
       <button class="btn danger" id="btnReset">Cancella tutti i dati</button>
     </div>
-    <p class="muted small">Versione app: <b>v24</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
+    <p class="muted small">Versione app: <b>v19</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
   </section>`;
 
   $('#fProf').addEventListener('submit', e => {
@@ -1869,55 +1569,8 @@ function scarica(nome, contenuto, tipo) {
 
 // ---------- Avvio ----------
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') e.target.close(); });
-function mostraBannerAggiornamento(reg) {
-  if (document.getElementById('updateBanner')) return;
-  const bar = document.createElement('div');
-  bar.id = 'updateBanner';
-  bar.className = 'panel hint no-print';
-  bar.style.cssText = 'max-width:1240px;margin:10px auto 0;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#fff8ec;border-left:5px solid var(--terra)';
-  bar.innerHTML = `
-    <span>🆕 <b>È disponibile una nuova versione di GuidaPA.</b></span>
-    <div class="row">
-      <button type="button" class="btn primary small" id="btnApplyUpdate">🔄 Aggiorna ora</button>
-      <button type="button" class="btn small" id="btnDismissUpdate">Dopo</button>
-    </div>`;
-  const mainEl = document.getElementById('app');
-  if (mainEl && mainEl.parentNode) mainEl.parentNode.insertBefore(bar, mainEl);
-  else document.body.prepend(bar);
-
-  document.getElementById('btnDismissUpdate').onclick = () => bar.remove();
-  document.getElementById('btnApplyUpdate').onclick = () => {
-    const btn = document.getElementById('btnApplyUpdate');
-    btn.disabled = true;
-    btn.textContent = '⏳ Aggiornamento…';
-    if (reg?.waiting) {
-      reg.waiting.postMessage('SKIP_WAITING');
-    } else {
-      location.reload();
-    }
-  };
-}
-
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-  let swReloading = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (swReloading) return;
-    swReloading = true;
-    location.reload();
-  });
-  navigator.serviceWorker.register('sw.js').then(reg => {
-    if (reg.waiting) mostraBannerAggiornamento(reg);
-    reg.addEventListener('updatefound', () => {
-      const nw = reg.installing;
-      if (!nw) return;
-      nw.addEventListener('statechange', () => {
-        if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-          mostraBannerAggiornamento(reg);
-        }
-      });
-    });
-    reg.update().catch(() => {});
-  }).catch(() => {});
+  navigator.serviceWorker.register('sw.js').then(reg => reg.update()).catch(() => {});
 }
 document.addEventListener('DOMContentLoaded', () => {
   $('#cloudBtn')?.addEventListener('click', async () => {

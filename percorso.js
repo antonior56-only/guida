@@ -18,7 +18,7 @@ function distanzaKm(a, b) {
 }
 
 function stimaSpostamento(a, b) {
-  const base = num(db.profilo?.spostamento) || 10;
+  const base = numOr(db.profilo?.spostamento, 10);
   const km = distanzaKm(a, b);
   if (km == null) return { min: base, mezzo: '🚶', km: null };
   if (km < 0.13) return { min: 3, mezzo: '🚶', km };
@@ -47,24 +47,30 @@ function risolviPuntoIncontro(s) {
   const esatto = LUOGHI_INCONTRO.find(l => l.nome.toLowerCase() === low);
   if (esatto) return { ...esatto, fonte: 'predefinito' };
 
-  const parziale = LUOGHI_INCONTRO.find(l => low.includes(l.nome.toLowerCase().split('(')[0].trim()) || l.nome.toLowerCase().includes(low));
-  if (parziale) return { ...parziale, fonte: 'predefinito' };
+  const generico = /^(palermo|monreale|cefal[uù]|hotel|grand hotel|via|piazza|corso|stazione|porto|parcheggio|bus|centro|sicilia)$/i.test(low);
+  if (low.length >= 4 && !generico) {
+    const parziale = LUOGHI_INCONTRO.find(l => {
+      const base = l.nome.toLowerCase().split('(')[0].trim();
+      return low.includes(base) || (low.length >= 6 && l.nome.toLowerCase().includes(low));
+    });
+    if (parziale) return { ...parziale, fonte: 'predefinito' };
+  }
 
-  // 2. Parole chiave frequenti
+  // 2. Parole chiave frequenti (aeroporto e Albero Falcone PRIMA di \bporto\b per evitare falsi positivi come "aeroPORTO")
   const alias = [
-    [/porto|marittima|crocier|molo\b/, 'Porto di Palermo – Stazione Marittima'],
-    [/aeroporto|falcone|borsellino|punta raisi/, 'Aeroporto Falcone-Borsellino'],
-    [/politeama|ruggero settimo/, 'Piazza Politeama (Teatro Politeama)'],
-    [/indipendenza/, 'Piazza Indipendenza (Palazzo dei Normanni)'],
-    [/porta nuova/, 'Porta Nuova'],
+    [/\balbero\s+falcone\b|\bnotarbartolo\b/, 'Albero Falcone (Via Notarbartolo 23)'],
+    [/\baeroporto\b|falcone[\s-]*borsellino|punta raisi|\bpmo\b/, 'Aeroporto Falcone-Borsellino'],
+    [/\bporto\b|\bmarittima\b|crocier|\bmolo\b/, 'Porto di Palermo – Stazione Marittima'],
+    [/\bpoliteama\b|ruggero settimo/, 'Piazza Politeama (Teatro Politeama)'],
+    [/\bindipendenza\b/, 'Piazza Indipendenza (Palazzo dei Normanni)'],
+    [/\bporta nuova\b/, 'Porta Nuova'],
     [/stazione centrale/, 'Stazione Centrale di Palermo'],
     [/des palmes/, 'Grand Hotel et Des Palmes'],
     [/villa igiea/, 'Grand Hotel Villa Igiea'],
     [/foro italico|piazza marina/, 'Piazza Marina / Foro Italico (parcheggio bus)'],
-    [/san domenico/, 'Piazza San Domenico (Via Roma)'],
-    [/albero falcone|notarbartolo/, 'Albero Falcone (Via Notarbartolo 23)'],
+    [/piazza san domenico|\bsan domenico\b/, 'Piazza San Domenico (Via Roma)'],
     [/stazione.*cefal|cefal.*stazione/, 'Cefalù – Stazione Ferroviaria'],
-    [/lungomare.*cefal|giardina/, 'Cefalù – Lungomare Giardina (parcheggio bus)'],
+    [/lungomare.*cefal|\bgiardina\b/, 'Cefalù – Lungomare Giardina (parcheggio bus)'],
     [/piazza garibaldi/, 'Cefalù – Piazza Garibaldi']
   ];
   for (const [re, target] of alias) {
@@ -74,24 +80,51 @@ function risolviPuntoIncontro(s) {
     }
   }
 
-  // 3. Ricerca tra i monumenti stessi (es. incontro direttamente in Cattedrale o al Teatro Massimo)
-  const sitoMatch = db.siti.find(x => x.lat != null && (x.nome.toLowerCase().includes(low) || low.includes(x.nome.toLowerCase().split('–')[0].trim())));
-  if (sitoMatch) return { lat: sitoMatch.lat, lng: sitoMatch.lng, nome: sitoMatch.nome, fonte: 'sito' };
+  // 3. Ricerca tra i monumenti stessi (solo per input specifici >= 5 caratteri)
+  if (low.length >= 5 && !generico) {
+    const sitoMatch = db.siti.find(x => {
+      if (x.lat == null) return false;
+      const nomeL = x.nome.toLowerCase();
+      const baseL = nomeL.split(/[–(]/)[0].trim();
+      return nomeL === low || (baseL.length >= 5 && low.includes(baseL)) || (low.length >= 7 && nomeL.includes(low));
+    });
+    if (sitoMatch) return { lat: sitoMatch.lat, lng: sitoMatch.lng, nome: sitoMatch.nome, fonte: 'sito' };
+  }
 
   return null;
 }
 
+const GEO_CACHE_KEY = 'guidapa_geo_v1';
 async function geocodificaIndirizzo(testo, zonaDefault = 'Palermo') {
   const q = String(testo || '').trim();
   if (!q) throw new Error('Scrivi prima il luogo o l\'hotel nel campo Punto d\'incontro');
-  if (!navigator.onLine) throw new Error('Sei offline: scegli uno dei punti d\'incontro predefiniti oppure riprova con connessione attiva');
   const haCitta = /palermo|cefal|monreale|mondello|sicilia/i.test(q);
   const query = haCitta ? q : `${q}, ${zonaDefault}, Sicilia`;
+  const key = query.toLowerCase();
+  try {
+    const cache = JSON.parse(localStorage.getItem(GEO_CACHE_KEY) || '{}');
+    if (cache[key]?.lat != null) return cache[key];
+  } catch {}
+  if (!navigator.onLine) throw new Error('Sei offline: scegli uno dei punti d\'incontro predefiniti oppure riprova con connessione attiva');
   const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=it&q=${encodeURIComponent(query)}`;
-  const res = await fetchConTimeout(url, { headers: { 'Accept-Language': 'it' } }, 10000);
+  let res;
+  try {
+    res = await fetchConTimeout(url, { headers: { 'Accept-Language': 'it' } }, 6000);
+  } catch (e) {
+    throw new Error(e.name === 'AbortError' ? 'Ricerca indirizzo troppo lenta (timeout): riprova o scegli un punto d\'incontro dall\'elenco.' : 'Errore di rete durante la ricerca indirizzo.');
+  }
+  if (!res.ok) throw new Error(`Servizio mappe temporaneamente occupato (${res.status}): riprova tra qualche secondo.`);
   const arr = await res.json().catch(() => []);
   if (!Array.isArray(arr) || !arr.length) throw new Error(`Indirizzo non trovato per "${q}". Prova a specificare anche la città (es. "${q}, Palermo").`);
-  return { lat: Number(arr[0].lat), lng: Number(arr[0].lon), display: arr[0].display_name };
+  const out = { lat: Number(arr[0].lat), lng: Number(arr[0].lon), display: arr[0].display_name };
+  try {
+    const cache = JSON.parse(localStorage.getItem(GEO_CACHE_KEY) || '{}');
+    cache[key] = out;
+    const ks = Object.keys(cache);
+    if (ks.length > 40) delete cache[ks[0]];
+    localStorage.setItem(GEO_CACHE_KEY, JSON.stringify(cache));
+  } catch {}
+  return out;
 }
 
 // ---------- Analisi fasce orarie di apertura e chiusura ----------
@@ -100,9 +133,13 @@ function parseFasceOrarie(str) {
   const re = /(\d{1,2})[:.](\d{2})\s*[-–/]\s*(\d{1,2})[:.](\d{2})/g;
   let m;
   while ((m = re.exec(String(str || '')))) {
-    const a = Number(m[1]) * 60 + Number(m[2]);
-    const b = Number(m[3]) * 60 + Number(m[4]);
-    if (b > a) out.push([a, b]);
+    const h1 = Number(m[1]), m1 = Number(m[2]), h2 = Number(m[3]), m2 = Number(m[4]);
+    if (h1 > 23 || m1 > 59 || h2 > 24 || m2 > 59 || (h2 === 24 && m2 > 0)) continue;
+    const a = h1 * 60 + m1;
+    let b = h2 * 60 + m2;
+    if (h2 === 0 && m2 === 0) b = 1440;
+    else if (b <= a) b += 1440; // fascia serale oltre la mezzanotte (es. 20:00-01:00)
+    out.push([a, b]);
   }
   return out.sort((x, y) => x[0] - y[0]);
 }
@@ -141,7 +178,7 @@ function simulaScaletta(s, tappeIds) {
 
   const steps = ids.map((id, idx) => {
     const st = sito(id) || { id, nome: id, durata: 30, zona: '' };
-    const dur = num(st.durata) || 30;
+    const dur = numOr(st.durata, 30);
     let sp = { min: 0, mezzo: '🚶', km: 0 };
     if (idx === 0) {
       if (prevCoord) {
@@ -164,7 +201,8 @@ function simulaScaletta(s, tappeIds) {
     let notaOrario = '';
 
     if (slot?.ora) {
-      const slotMin = minuti(slot.ora);
+      let slotMin = minuti(slot.ora);
+      if (slotMin < minuti(s.ora || '09:00') - 60) slotMin += 1440;
       if (arrivo <= slotMin && (slotMin - arrivo) <= 45) {
         totAttesa += slotMin - arrivo;
         inizio = slotMin;

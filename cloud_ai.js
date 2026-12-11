@@ -9,6 +9,7 @@ const LINK_JSONBIN_KEY = 'https://jsonbin.io/app/app/api-keys';
 let secrets = loadSecrets();
 let syncTimer = null;
 let syncInFlight = false;
+let pendingPush = false;
 
 function loadSecrets() {
   try {
@@ -16,6 +17,8 @@ function loadSecrets() {
     return {
       jsonbinKey: s.jsonbinKey || '',
       jsonbinBinId: s.jsonbinBinId || '',
+      jsonbinHeader: s.jsonbinHeader || '',
+      jsonbinHeaderKey: s.jsonbinHeaderKey || '',
       autoSync: s.autoSync !== false,
       dirty: !!s.dirty,
       lastSyncAt: s.lastSyncAt || '',
@@ -24,7 +27,7 @@ function loadSecrets() {
       geminiModelsCache: Array.isArray(s.geminiModelsCache) ? s.geminiModelsCache : []
     };
   } catch {
-    return { jsonbinKey: '', jsonbinBinId: '', autoSync: true, dirty: false, lastSyncAt: '', geminiKey: '', geminiModel: 'gemini-2.5-flash', geminiModelsCache: [] };
+    return { jsonbinKey: '', jsonbinBinId: '', jsonbinHeader: '', jsonbinHeaderKey: '', autoSync: true, dirty: false, lastSyncAt: '', geminiKey: '', geminiModel: 'gemini-2.5-flash', geminiModelsCache: [] };
   }
 }
 
@@ -73,20 +76,35 @@ async function jsonbinFetch(path, method = 'GET', bodyObj = null, extraHeaders =
       ...extraHeaders
     },
     body: bodyObj ? JSON.stringify(bodyObj) : undefined
-  }, 10000);
-  let res = await makeReq('X-Master-Key');
-  // Se l'utente ha incollato una Access Key anziché la Master Key, riprova automaticamente con X-Access-Key
+  }, 12000);
+
+  const primary = (secrets.jsonbinHeader && secrets.jsonbinHeaderKey === key) ? secrets.jsonbinHeader : 'X-Master-Key';
+  const fallback = primary === 'X-Master-Key' ? 'X-Access-Key' : 'X-Master-Key';
+  let usedHeader = primary;
+  let res = await makeReq(primary);
+  // Se l'utente ha incollato una Access Key anziché la Master Key (o viceversa), riprova e ricorda l'header corretto
   if (res.status === 401 || res.status === 403) {
-    const res2 = await makeReq('X-Access-Key');
-    if (res2.ok) res = res2;
+    const res2 = await makeReq(fallback);
+    if (res2.ok) {
+      res = res2;
+      usedHeader = fallback;
+    }
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.message || `Errore JSONBin (${res.status})`);
+  if (secrets.jsonbinHeader !== usedHeader || secrets.jsonbinHeaderKey !== key) {
+    secrets.jsonbinHeader = usedHeader;
+    secrets.jsonbinHeaderKey = key;
+    saveSecrets();
+  }
   return data;
 }
 
 async function jsonbinCreaBin() {
   if (!secrets.jsonbinKey.trim()) { alert('Incolla prima la tua Master Key di JSONBin.io.'); return; }
+  if (syncInFlight) return;
+  clearTimeout(syncTimer);
+  syncInFlight = true;
   try {
     aggiornaBadgeCloud('syncing');
     db.updatedAt = new Date().toISOString();
@@ -97,10 +115,12 @@ async function jsonbinCreaBin() {
     secrets.jsonbinBinId = id;
     secrets.dirty = false;
     secrets.lastSyncAt = new Date().toISOString();
+    syncInFlight = false;
     saveSecrets();
     toast('☁️ Archivio JSONBin creato e sincronizzato!');
     render();
   } catch (e) {
+    syncInFlight = false;
     aggiornaBadgeCloud('error');
     alert('Impossibile creare il Bin su JSONBin.io:\n' + e.message);
   }
@@ -108,25 +128,39 @@ async function jsonbinCreaBin() {
 
 async function jsonbinPush({ silent = false } = {}) {
   if (!cloudAttivo()) return false;
+  clearTimeout(syncTimer);
   if (!navigator.onLine) {
     secrets.dirty = true;
     saveSecrets();
     if (!silent) toast('Offline: salvato sul dispositivo, invierò al cloud appena torna la rete');
     return false;
   }
+  if (syncInFlight) {
+    pendingPush = true;
+    return false;
+  }
   syncInFlight = true;
   aggiornaBadgeCloud('syncing');
   try {
     if (!db.updatedAt) db.updatedAt = new Date().toISOString();
-    await jsonbinFetch('/b/' + encodeURIComponent(secrets.jsonbinBinId.trim()), 'PUT', db);
-    secrets.dirty = false;
+    const snap = structuredClone(db);
+    const pushedAt = snap.updatedAt;
+    await jsonbinFetch('/b/' + encodeURIComponent(secrets.jsonbinBinId.trim()), 'PUT', snap);
+    // Se durante il PUT l'utente ha fatto altre modifiche, mantieni dirty=true e riprogramma l'invio
+    secrets.dirty = (db.updatedAt !== pushedAt);
     secrets.lastSyncAt = new Date().toISOString();
     syncInFlight = false;
     saveSecrets();
+    if (pendingPush || secrets.dirty) {
+      pendingPush = false;
+      clearTimeout(syncTimer);
+      syncTimer = setTimeout(() => jsonbinPush({ silent: true }), 800);
+    }
     if (!silent) toast('☁️ Dati salvati su JSONBin.io');
     return true;
   } catch (e) {
     syncInFlight = false;
+    pendingPush = false;
     secrets.dirty = true;
     saveSecrets();
     aggiornaBadgeCloud('error');
@@ -137,6 +171,8 @@ async function jsonbinPush({ silent = false } = {}) {
 
 async function jsonbinPull({ auto = false } = {}) {
   if (!cloudAttivo() || !navigator.onLine) return false;
+  if (syncInFlight) return false;
+  clearTimeout(syncTimer);
   syncInFlight = true;
   aggiornaBadgeCloud('syncing');
   try {
@@ -148,9 +184,15 @@ async function jsonbinPull({ auto = false } = {}) {
     if (auto) {
       const remTime = rem.updatedAt || '';
       const locTime = db.updatedAt || '';
+      const busy = Boolean($('#modal')?.open || ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName));
       if (secrets.dirty && remTime && locTime && remTime > locTime) {
+        if (busy) {
+          toast('☁️ Aggiornamento Cloud disponibile: clicca ☁️ in alto quando hai finito');
+          aggiornaBadgeCloud();
+          return false;
+        }
         if (confirm(`Sul cloud (JSONBin) c'è una versione più recente (${new Date(remTime).toLocaleString('it-IT')}), ma hai modifiche locali non inviate.\n\nPremi OK per scaricare i dati dal Cloud, oppure Annulla per inviare al Cloud i dati di questo dispositivo.`)) {
-          applicaDbRemoto(rem, { auto: true });
+          applicaDbRemoto(rem);
           toast('☁️ Dati aggiornati dal cloud');
         } else {
           await jsonbinPush({ silent: true });
@@ -158,8 +200,13 @@ async function jsonbinPull({ auto = false } = {}) {
       } else if (secrets.dirty) {
         await jsonbinPush({ silent: true });
       } else if (remTime && (!locTime || remTime > locTime)) {
-        applicaDbRemoto(rem, { auto: true });
-        if (!window._formSporco) toast('☁️ Dati aggiornati dal cloud');
+        if (busy) {
+          toast('☁️ Aggiornamento Cloud disponibile: clicca ☁️ in alto quando hai finito');
+          aggiornaBadgeCloud();
+          return false;
+        }
+        applicaDbRemoto(rem);
+        toast('☁️ Dati aggiornati dal cloud');
       } else {
         secrets.lastSyncAt = new Date().toISOString();
         saveSecrets();
@@ -182,16 +229,12 @@ async function jsonbinPull({ auto = false } = {}) {
   }
 }
 
-function applicaDbRemoto(rem, { auto = false } = {}) {
+function applicaDbRemoto(rem) {
   db = migrate(rem);
-  if (save({ skipCloud: true }) === false) return;
+  localStorage.setItem(LS_KEY, JSON.stringify(db));
   secrets.dirty = false;
   secrets.lastSyncAt = new Date().toISOString();
   saveSecrets();
-  if (auto && window._formSporco) {
-    toast('☁️ Dati aggiornati dal cloud (salva o chiudi la scheda per vedere gli aggiornamenti)');
-    return;
-  }
   render();
 }
 
@@ -342,8 +385,15 @@ function apriPianoPioggia(servizioRef, { inTour = false, onApply = null } = {}) 
 
   $('#btnRainApply', dlg)?.addEventListener('click', () => {
     const nuove = calcolaNuoveTappe();
-    if (!servizioRef.tappePrePioggia && (servizioRef.tappe || []).length) {
-      servizioRef.tappePrePioggia = [...servizioRef.tappe];
+    const prima = servizioRef.tappe || [];
+    const cambiato = nuove.length !== prima.length || nuove.some((id, i) => id !== prima[i]);
+    if (!cambiato) {
+      dlg.close();
+      toast('Nessuna modifica al percorso');
+      return;
+    }
+    if (!servizioRef.tappePrePioggia && prima.length) {
+      servizioRef.tappePrePioggia = [...prima];
     }
     if (onApply) onApply(nuove, false);
     dlg.close();
@@ -400,7 +450,7 @@ function punteggioModelloGemini(id, escludi = '') {
 async function caricaModelliGemini(apiKeyOverride = '') {
   const key = (apiKeyOverride || secrets.geminiKey || '').trim();
   if (!key) throw new Error('Inserisci prima la API Key di Google Gemini');
-  const res = await fetchConTimeout(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`, {}, 10000);
+  const res = await fetchConTimeout(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`, {}, 15000);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data?.error?.message || `Errore caricamento modelli (${res.status})`);
   const esclusi = /-(tts|image|embedding|audio|vision|robotics|computer-use|aqa|veo|imagen)/i;
@@ -421,15 +471,21 @@ function scegliMigliorModelloGemini(lista, escludi = '') {
   return ord.find(m => m.id !== escludi)?.id || '';
 }
 
-async function chiamaGemini(promptUtente) {
+async function chiamaGemini(promptUtente, opts = {}) {
   const key = secrets.geminiKey.trim();
   if (!key) throw new Error('API Key di Gemini mancante');
   if (!navigator.onLine) throw new Error('Connessione internet assente: consulta gli appunti già salvati oppure riprova appena hai segnale');
-  const sys = "Sei un assistente esperto per una guida turistica abilitata italiana che opera in Sicilia (Palermo, Monreale e Cefalù). " +
-    "REGOLA OBBLIGATORIA SULLA LINGUA: Rispondi SEMPRE ED ESCLUSIVAMENTE IN ITALIANO, anche quando il gruppo di turisti è straniero (inglese, francese, tedesco, spagnolo, ecc.), perché il tuo interlocutore è la guida italiana. " +
-    "Fornisci informazioni storiche, artistiche, architettoniche, demo-etno-antropologiche e gastronomiche rigorose, coinvolgenti e subito spendibili. " +
-    "Distingui sempre i fatti storici accertati dalle leggende popolari (segnalandole come tali). " +
-    "Usa elenchi puntati chiari e paragrafi brevi, facili da leggere rapidamente sullo schermo dello smartphone.";
+  const sys = opts.jsonMode
+    ? "Sei un estrattore di dati strutturati per una guida turistica italiana. Restituisci SOLO JSON valido conforme allo schema richiesto, senza testo aggiuntivo."
+    : "Sei un assistente esperto per una guida turistica abilitata italiana che opera in Sicilia (Palermo, Monreale e Cefalù). " +
+      "REGOLA OBBLIGATORIA SULLA LINGUA: Rispondi SEMPRE ED ESCLUSIVAMENTE IN ITALIANO, anche quando il gruppo di turisti è straniero (inglese, francese, tedesco, spagnolo, ecc.), perché il tuo interlocutore è la guida italiana. " +
+      "Fornisci informazioni storiche, artistiche, architettoniche, demo-etno-antropologiche e gastronomiche rigorose, coinvolgenti e subito spendibili. " +
+      "Distingui sempre i fatti storici accertati dalle leggende popolari (segnalandole come tali). " +
+      "Usa elenchi puntati chiari e paragrafi brevi, facili da leggere rapidamente sullo schermo dello smartphone.";
+
+  const genCfg = opts.jsonMode
+    ? { temperature: 0.1, maxOutputTokens: 2048, responseMimeType: 'application/json' }
+    : { temperature: 0.65, maxOutputTokens: 8192 };
 
   const inviaConModello = async mod => {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mod)}:generateContent?key=${encodeURIComponent(key)}`;
@@ -439,15 +495,23 @@ async function chiamaGemini(promptUtente) {
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: sys }] },
         contents: [{ role: 'user', parts: [{ text: promptUtente }] }],
-        generationConfig: { temperature: 0.65, maxOutputTokens: 8192 }
+        generationConfig: genCfg
       })
-    }, 25000);
+    }, 35000);
     const data = await res.json().catch(() => ({}));
     return { res, data };
   };
 
   let model = (secrets.geminiModel || 'gemini-2.5-flash').trim();
   let { res, data } = await inviaConModello(model);
+
+  // Fallback automatico su modello più leggero in caso di 429/503 (quota/sovraccarico)
+  if (!res.ok && (res.status === 429 || res.status === 503) && model !== 'gemini-2.5-flash-lite') {
+    try {
+      const rLite = await inviaConModello('gemini-2.5-flash-lite');
+      if (rLite.res.ok) ({ res, data } = rLite);
+    } catch {}
+  }
 
   // Se Google ha ritirato/disabilitato il modello impostato, cerca automaticamente il nuovo modello attivo e riprova
   const errMsg = data?.error?.message || '';
@@ -464,9 +528,17 @@ async function chiamaGemini(promptUtente) {
     } catch { /* se fallisce anche il recupero lista, riporta l'errore originale sotto */ }
   }
 
-  if (!res.ok) throw new Error(data?.error?.message || `Errore API Gemini (${res.status})`);
-  const txt = data?.candidates?.[0]?.content?.parts?.filter(p => !p.thought).map(p => p.text || '').join('\n').trim();
-  if (!txt) throw new Error('Risposta vuota da Gemini');
+  if (!res.ok) {
+    if (res.status === 429) throw new Error('Quota temporanea di Gemini esaurita: attendi qualche secondo e riprova.');
+    if (res.status === 503) throw new Error('Servizio Gemini temporaneamente sovraccarico: riprova tra un momento.');
+    throw new Error(data?.error?.message || `Errore API Gemini (${res.status})`);
+  }
+  const cand = data?.candidates?.[0];
+  const txt = cand?.content?.parts?.filter(p => !p.thought).map(p => p.text || '').join('\n').trim();
+  if (!txt) {
+    const motivo = data?.promptFeedback?.blockReason || cand?.finishReason || '';
+    throw new Error(motivo ? `Risposta bloccata da Gemini (${motivo})` : 'Risposta vuota da Gemini');
+  }
   return txt;
 }
 
@@ -475,9 +547,9 @@ function formattaMarkdown(txt) {
     .replace(/^\s*---+\s*$/gm, '<hr style="border:none;border-top:1px solid var(--line);margin:8px 0">')
     .replace(/^###\s+(.+)$/gm, '<h4>$1</h4>')
     .replace(/^##\s+(.+)$/gm, '<h3>$1</h3>')
-    .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
-    .replace(/\*(.+?)\*/g, '<i>$1</i>')
     .replace(/^\s*[-*]\s+(.+)$/gm, '• $1')
+    .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+    .replace(/(?<!\*)\*([^*\n]+?)\*(?!\*)/g, '<i>$1</i>')
     .replace(/\n/g, '<br>');
 }
 
@@ -505,6 +577,14 @@ function apriAssistenteAI(servizioOrId, tappaIdDefault = '') {
 
   const tappeOpts = (s?.tappe || []).map(id => [id, sito(id)?.nome || id]);
   let ultimaRisposta = null;
+  let reqSeq = 0;
+
+  const sincronizzaAppuntiInDb = () => {
+    if (!s) return;
+    const dbRec = db.servizi.find(x => x.id === s.id);
+    if (dbRec && dbRec !== s) dbRec.appuntiAI = structuredClone(s.appuntiAI);
+    if (dbRec) save();
+  };
 
   const draw = () => {
     $('#modalBody').innerHTML = `
@@ -575,12 +655,14 @@ function apriAssistenteAI(servizioOrId, tappaIdDefault = '') {
 
     const esegui = async (titoloBreve, istruzione) => {
       if (!geminiAttivo()) { toast('Inserisci prima la API Key di Gemini'); return; }
+      const mySeq = ++reqSeq;
       const focusId = $('#aiFocus', dlg)?.value || '';
       const out = $('#aiOut', dlg);
       out.innerHTML = '<div class="panel muted">✨ Gemini sta preparando la scheda…</div>';
       try {
         const ctx = contestoServizioAI(s, focusId);
         const testo = await chiamaGemini(`${ctx}\n\nRichiesta della guida:\n${istruzione}`);
+        if (mySeq !== reqSeq || !dlg.open) return;
         ultimaRisposta = { titolo: (focusId ? (sito(focusId)?.nome + ' – ') : '') + titoloBreve, testo };
         out.innerHTML = `
           <div class="ai-res">
@@ -603,11 +685,12 @@ function apriAssistenteAI(servizioOrId, tappaIdDefault = '') {
         };
         $('#aiPin', out)?.addEventListener('click', () => {
           s.appuntiAI.unshift({ id: uid(), t: new Date().toISOString(), ...ultimaRisposta });
-          if (inDb) save();
+          sincronizzaAppuntiInDb();
           toast('📌 Salvato negli appunti offline del servizio');
           draw();
         });
       } catch (e) {
+        if (mySeq !== reqSeq || !dlg.open) return;
         out.innerHTML = `<div class="warn">⚠️ ${esc(e.message)}</div>`;
       }
     };
@@ -634,7 +717,7 @@ function apriAssistenteAI(servizioOrId, tappaIdDefault = '') {
     $$('[data-delai]', dlg).forEach(a => a.onclick = e => {
       e.preventDefault();
       s.appuntiAI.splice(Number(a.dataset.delai), 1);
-      if (inDb) save();
+      sincronizzaAppuntiInDb();
       draw();
     });
   };

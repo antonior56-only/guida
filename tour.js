@@ -4,6 +4,7 @@
    richiedono rete solo quando vengono aperti). */
 
 let tourTimer = null;
+let tourMapMountTimer = null;
 let wakeLock = null;
 
 // ---------- Utilità ----------
@@ -18,22 +19,36 @@ function telWa(t) {
 const waLink = (tel, testo) => `https://wa.me/${telWa(tel)}?text=${encodeURIComponent(testo)}`;
 const telLink = t => `tel:${String(t || '').replace(/[^\d+]/g, '')}`;
 const hhmm = v => { const d = new Date(v); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
-const minDa = v => { const d = new Date(v); return d.getHours() * 60 + d.getMinutes(); };
+const minDa = (v, dataBaseISO) => {
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return 0;
+  if (dataBaseISO && typeof isRealDateISO === 'function' && isRealDateISO(dataBaseISO)) {
+    const base = new Date(dataBaseISO + 'T00:00');
+    const diff = Math.round((d - base) / 60000);
+    if (Number.isFinite(diff) && diff >= -720 && diff <= 2880) return diff;
+  }
+  return d.getHours() * 60 + d.getMinutes();
+};
 const fmtMin = m => { m = ((Math.round(m) % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); };
-const oraMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+const oraMin = dataBaseISO => minDa(new Date(), dataBaseISO);
 const segno = m => (m > 0 ? '+' : m < 0 ? '−' : '±') + Math.abs(Math.round(m)) + "'";
-const spostamento = () => num(db.profilo.spostamento) || 10;
+const spostamento = () => numOr(db.profilo.spostamento, 10);
 
 function qrSvg(text) {
   qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
-  const q = qrcode(0, 'M');
-  q.addData(text);
-  q.make();
-  return q.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
+  for (const lvl of ['M', 'L']) {
+    try {
+      const q = qrcode(0, lvl);
+      q.addData(text);
+      q.make();
+      return q.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
+    } catch {}
+  }
+  return '<div class="warn small">QR troppo denso per questo contenuto: usa "Condividi testo" o accorcia le note.</div>';
 }
 
 function mapsUrl(r, zona) {
-  if (r.coords) return `https://www.google.com/maps/search/?api=1&query=${r.coords}`;
+  if (r.coords) return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(r.coords)}`;
   const luogo = r.luogo || '';
   const citta = /palermo|cefal|monreale|mondello/i.test(luogo) ? '' : ', ' + (zona || 'Palermo');
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(luogo + citta)}`;
@@ -81,7 +96,7 @@ function piano(s) {
 
 // Previsione dell'orario di fine in base a quanto già svolto
 function fineprevista(s) {
-  const P = piano(s), T = s.tour, now = oraMin();
+  const P = piano(s), T = s.tour, now = oraMin(s.data);
   if (!P.length) return intervallo(s)[1];
   const avviato = !!T.avviatoIl;
   let cursor = null;
@@ -89,10 +104,13 @@ function fineprevista(s) {
     const r = T.tappe[p.i] || {};
     const dur = num(p.t.durata);
     const sp = p.spostDopo ?? spostamento();
-    if (r.fine) cursor = minDa(r.fine) + sp;
-    else if (r.inizio) cursor = Math.max(now, minDa(r.inizio) + dur) + sp;
+    if (r.fine) cursor = minDa(r.fine, s.data) + sp;
+    else if (r.inizio) cursor = Math.max(now, minDa(r.inizio, s.data) + dur) + sp;
     else {
-      const start = Math.max(cursor ?? p.inizio, avviato ? now : 0);
+      const slotOra = s.slots?.[p.id]?.ora;
+      let slotMin = slotOra ? minuti(slotOra) : 0;
+      if (slotOra && slotMin < minuti(s.ora || '09:00') - 60) slotMin += 1440;
+      const start = Math.max(cursor ?? p.inizio, avviato ? now : 0, slotMin);
       cursor = start + dur + sp;
     }
   }
@@ -104,7 +122,12 @@ function tappaCorrente(s) {
   return P.find(p => T.tappe[p.i]?.inizio && !T.tappe[p.i]?.fine) || P.find(p => !T.tappe[p.i]?.inizio) || null;
 }
 
-function limiteMin(s) { return s.orarioLimite ? minuti(s.orarioLimite) : intervallo(s)[1]; }
+function limiteMin(s) {
+  if (!s.orarioLimite) return intervallo(s)[1];
+  let l = minuti(s.orarioLimite);
+  if (l < minuti(s.ora || '09:00')) l += 1440;
+  return l;
+}
 
 function bannerHTML(s) {
   const T = s.tour;
@@ -125,7 +148,7 @@ function vTourScelta() {
   const att = db.servizi.filter(s => attivo(s) && !['pagata', 'fatturata'].includes(s.stato)).sort(ordinaPerData);
   const diOggi = att.filter(s => s.data === oggi);
   const prossimi = att.filter(s => s.data > oggi).slice(0, 6);
-  const btn = s => `<a class="bigbtn" href="#/tour/${s.id}"><b>${s.data === oggi ? '' : fmtData(s.data) + ' · '}${esc(s.ora)} · ${esc(s.titolo || percorsoTesto(s) || 'Tour')}</b><span>${esc(agenzia(s.agenziaId)?.nome || '')} · ${s.pax || '?'} pax · ${esc(s.lingua)} · ${statoLabel(s.stato)}${s.tour?.chiusoIl ? ' · concluso' : s.tour?.avviatoIl ? ' · IN CORSO' : ''}</span></a>`;
+  const btn = s => `<a class="bigbtn" href="#/tour/${esc(s.id)}"><b>${s.data === oggi ? '' : fmtData(s.data) + ' · '}${esc(s.ora)} · ${esc(s.titolo || percorsoTesto(s) || 'Tour')}</b><span>${esc(agenzia(s.agenziaId)?.nome || '')} · ${s.pax || '?'} pax · ${esc(s.lingua)} · ${statoLabel(s.stato)}${s.tour?.chiusoIl ? ' · concluso' : s.tour?.avviatoIl ? ' · IN CORSO' : ''}</span></a>`;
   app.innerHTML = `
     <section class="panel"><h2>🚶 Tour di oggi</h2>${diOggi.length ? diOggi.map(btn).join('') : '<p class="muted">Nessun servizio oggi.</p>'}</section>
     <section class="panel"><h2>Prossimi</h2>${prossimi.length ? prossimi.map(btn).join('') : '<p class="muted">Nessun servizio in programma.</p>'}</section>`;
@@ -134,6 +157,7 @@ function vTourScelta() {
 // ---------- Schermata tour ----------
 function vTour(id) {
   clearInterval(tourTimer);
+  clearTimeout(tourMapMountTimer);
   if (!id) return vTourScelta();
   const s = db.servizi.find(x => x.id === id);
   if (!s) { app.innerHTML = '<p class="panel">Servizio non trovato.</p>'; return; }
@@ -142,7 +166,9 @@ function vTour(id) {
   const ag = agenzia(s.agenziaId);
   const cur = tappaCorrente(s);
   const nomi = (s.nomi || '').split('\n').map(x => x.trim()).filter(Boolean);
-  const presenti = nomi.filter(n => T.check[n]).length;
+  const nomeKey = (n, k) => `${k}__${n}`;
+  const nomeChecked = (n, k) => Boolean(T.check[nomeKey(n, k)] ?? T.check[n]);
+  const presenti = nomi.filter((n, k) => nomeChecked(n, k)).length;
   const pax = num(s.pax);
   const zona = cur?.t.zona || P[0]?.t.zona || 'Palermo';
   const R = T.raccolta;
@@ -151,7 +177,7 @@ function vTour(id) {
   const rigaTappa = p => {
     const r = T.tappe[p.i] || {};
     const inCorso = r.inizio && !r.fine;
-    const rit = r.inizio ? minDa(r.inizio) - p.inizio : null;
+    const rit = r.inizio ? minDa(r.inizio, s.data) - p.inizio : null;
     const u = safeUrl(p.t.url);
     const slot = s.slots?.[p.id] || null;
     const nTav = typeof tavoleDelSito === 'function' ? tavoleDelSito(p.id).length : 0;
@@ -243,7 +269,7 @@ function vTour(id) {
           </div>
           ${nomi.length ? `<details ${presenti && presenti < nomi.length ? 'open' : ''}>
             <summary>Lista nomi · presenti ${presenti}/${nomi.length}</summary>
-            <div class="nomi">${nomi.map((n, k) => `<label class="chk nome ${T.check[n] ? 'on' : ''}"><input type="checkbox" data-nome="${k}" ${T.check[n] ? 'checked' : ''}> ${esc(n)}</label>`).join('')}</div>
+            <div class="nomi">${nomi.map((n, k) => `<label class="chk nome ${nomeChecked(n, k) ? 'on' : ''}"><input type="checkbox" data-nome="${k}" ${nomeChecked(n, k) ? 'checked' : ''}> ${esc(n)}</label>`).join('')}</div>
             <button class="btn small" id="checkZero">Azzera spunte</button>
           </details>` : '<p class="small muted">Puoi inserire la lista dei nomi nella scheda del servizio.</p>'}
         </section>
@@ -356,13 +382,34 @@ function vTour(id) {
   </div>`;
 
   // --- azioni ---
-  const act = fn => { fn(); T.agg = new Date().toISOString(); save(); const y = scrollY; vTour(id); scrollTo(0, y); };
+  const act = (fn, opts = {}) => {
+    const bozze = {
+      spesaDesc: opts.clearSpesa ? '' : ($('#inpSpesaDesc')?.value || ''),
+      spesaImp: opts.clearSpesa ? '' : ($('#fSpesa input[name="importo"]')?.value || ''),
+      logTesto: opts.clearLog ? '' : ($('#inpLogTesto')?.value || '')
+    };
+    fn();
+    T.agg = new Date().toISOString();
+    save();
+    const y = scrollY;
+    vTour(id);
+    if (bozze.spesaDesc && $('#inpSpesaDesc')) $('#inpSpesaDesc').value = bozze.spesaDesc;
+    if (bozze.spesaImp && $('#fSpesa input[name="importo"]')) $('#fSpesa input[name="importo"]').value = bozze.spesaImp;
+    if (bozze.logTesto && $('#inpLogTesto')) $('#inpLogTesto').value = bozze.logTesto;
+    scrollTo(0, y);
+  };
   const now = () => new Date().toISOString();
 
   $$('[data-conta]').forEach(b => b.onclick = () => act(() => { T.conta = Math.max(0, T.conta + Number(b.dataset.conta)); if (navigator.vibrate) navigator.vibrate(15); }));
   $('#contaZero').onclick = () => act(() => { T.conta = 0; });
   $('#contaTutti') && ($('#contaTutti').onclick = () => act(() => { T.conta = pax; }));
-  $$('[data-nome]').forEach(cb => cb.onchange = () => act(() => { const n = nomi[Number(cb.dataset.nome)]; T.check[n] = cb.checked; T.conta = nomi.filter(x => T.check[x]).length; }));
+  $$('[data-nome]').forEach(cb => cb.onchange = () => act(() => {
+    const k = Number(cb.dataset.nome);
+    const n = nomi[k];
+    T.check[nomeKey(n, k)] = cb.checked;
+    delete T.check[n];
+    T.conta = nomi.filter((x, idx) => Boolean(T.check[nomeKey(x, idx)] ?? T.check[x])).length;
+  }));
   $('#checkZero') && ($('#checkZero').onclick = () => act(() => { T.check = {}; T.conta = 0; }));
 
   $$('[data-wout]').forEach(b => b.onclick = () => act(() => { T.whispersOut = Math.max(0, T.whispersOut + Number(b.dataset.wout)); }));
@@ -397,7 +444,7 @@ function vTour(id) {
     if (a) avviaRipassoVocale(a.titolo, a.testo);
   });
   $('#qrSchedaOspiti').onclick = () => mostraQrSchedaOspiti(s);
-  if (T.mappaAperta) setTimeout(() => montaMappaTour('tourMapBox', s), 30);
+  if (T.mappaAperta) tourMapMountTimer = setTimeout(() => { if (location.hash.startsWith('#/tour/' + id)) montaMappaTour('tourMapBox', s); }, 30);
   $('#hdrMappaTour').onclick = () => {
     T.mappaAperta = !T.mappaAperta;
     save();
@@ -477,15 +524,17 @@ function vTour(id) {
   };
   $('#qrGuida') && ($('#qrGuida').onclick = () => mostraQR('Contatta la guida', db.profilo.nome, `https://wa.me/${telWa(db.profilo.telefono)}`, 'Inquadra per scrivermi su WhatsApp'));
 
-  $('#fSpesa').onsubmit = e => { e.preventDefault(); const o = formData(e.target); act(() => T.spese.push({ t: now(), desc: o.desc, importo: num(o.importo) })); };
+  $('#fSpesa').onsubmit = e => { e.preventDefault(); const o = formData(e.target); act(() => T.spese.push({ t: now(), desc: o.desc, importo: num(o.importo) }), { clearSpesa: true }); };
   $$('[data-delspesa]').forEach(a => a.onclick = e => { e.preventDefault(); act(() => T.spese.splice(Number(a.dataset.delspesa), 1)); });
-  $('#fLog').onsubmit = e => { e.preventDefault(); const o = formData(e.target); act(() => T.log.push({ t: now(), testo: o.testo })); };
+  $('#fLog').onsubmit = e => { e.preventDefault(); const o = formData(e.target); act(() => T.log.push({ t: now(), testo: o.testo }), { clearLog: true }); };
   $$('[data-dellog]').forEach(a => a.onclick = e => { e.preventDefault(); act(() => T.log.splice(Number(a.dataset.dellog), 1)); });
 
   $('#btnChiudi') && ($('#btnChiudi').onclick = () => {
     if (T.whispersOut > 0 && T.whispersIn < T.whispersOut) {
       if (!confirm(`⚠️ Attenzione: mancano ancora ${T.whispersOut - T.whispersIn} radioguide (whispers) da ritirare!\n\nVuoi chiudere comunque il tour?`)) return;
     } else if (!confirm('Chiudere il tour? Il servizio verrà segnato come "Svolta".')) return;
+    if (typeof fermaGeofenceTour === 'function') fermaGeofenceTour(true);
+    try { wakeLock?.release(); wakeLock = null; } catch {}
     act(() => {
       Object.values(T.tappe).forEach(r => { if (r.inizio && !r.fine) { r.fine = now(); r.conta = T.conta; } });
       T.chiusoIl = now();

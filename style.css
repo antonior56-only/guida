@@ -377,9 +377,13 @@ body.guest-mode .topbar, body.guest-mode .tabs { display: none !important; }
 @media print {
   .no-print, .topbar, .tabs { display: none !important; }
   body { background: #fff; font-size: 14px; }
+  body:has(dialog[open]) { overflow: visible !important; }
+  dialog:not([open]) { display: none !important; }
   main { padding: 0 !important; max-width: none; }
   .doc { border: none; padding: 0 !important; box-shadow: none; max-width: none; }
   .doc-h { flex-direction: row !important; }
   .doc-h .right { text-align: right !important; }
   .panel { border: none; box-shadow: none; }
+  .bar-fill, .badge, .ev { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .card, .sc-row, tr { break-inside: avoid; }
 }

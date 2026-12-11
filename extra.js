@@ -30,7 +30,7 @@ Schema JSON richiesto (usa "" o [] se un dato non è presente nel testo):
   "data": "YYYY-MM-DD",
   "ora": "HH:MM",
   "durata": "mezza oppure intera",
-  " pax": 0,
+  "pax": 0,
   "lingua": "Italiano|Inglese|Francese|Tedesco|Spagnolo|Portoghese|Altro",
   "puntoIncontro": "",
   "titolo": "",
@@ -50,10 +50,19 @@ Messaggio da analizzare:
 ${raw}
 """`;
 
-  const risp = await chiamaGemini(prompt);
-  const match = risp.match(/\{[\s\S]*\}/);
+  const risp = await chiamaGemini(prompt, { jsonMode: true });
+  const pulita = String(risp || '').replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  const match = pulita.match(/\{[\s\S]*\}/);
   if (!match) throw new Error('Impossibile leggere i dati strutturati dalla risposta AI.');
-  const obj = JSON.parse(match[0]);
+  let obj;
+  try {
+    obj = JSON.parse(match[0]);
+  } catch {
+    throw new Error('Risposta AI non in formato JSON valido: riprova l\'estrazione.');
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    throw new Error('Risposta AI non valida.');
+  }
   if (obj[' pax'] !== undefined && obj.pax === undefined) obj.pax = obj[' pax'];
   return obj;
 }
@@ -202,7 +211,7 @@ function apriModaleLogistica(zonaIniziale = 'Palermo', telAutista = '') {
           return `<div class="rain-row">
             <div><b>${cat.ico} ${esc(p.nome)}</b> <span class="small muted">(${esc(cat.l)})</span></div>
             ${p.note ? `<div class="small muted">${esc(p.note)}</div>` : ''}
-            ${p.lat != null ? `<div class="row wrap" style="margin-top:6px"><a class="btn small" target="_blank" rel="noopener" href="${urlMappaSmart(p.lat, p.lng, p.nome)}">🗺️ Apri mappa</a></div>` : ''}
+            ${p.lat != null ? `<div class="row wrap" style="margin-top:6px"><a class="btn small" target="_blank" rel="noopener" href="${esc(urlMappaSmart(p.lat, p.lng, p.nome))}">🗺️ Apri mappa</a></div>` : ''}
           </div>`;
         }).join('') || '<p class="small muted">Nessun punto di fiducia salvato in questa zona.</p>'}
       </div>`;
@@ -218,13 +227,12 @@ function apriModaleLogistica(zonaIniziale = 'Palermo', telAutista = '') {
 
 // ---------- 4. Dettatura vocale al microfono (Web Speech API) ----------
 const speechSupportato = () => Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+let activeSpeechRec = null;
 
-let _dettaturaAttiva = null;
 function fermaDettaturaAttiva() {
-  if (_dettaturaAttiva) {
-    try { _dettaturaAttiva.stop(); } catch {}
-    _dettaturaAttiva = null;
-  }
+  if (!activeSpeechRec) return;
+  try { activeSpeechRec.stop(); } catch {}
+  activeSpeechRec = null;
 }
 
 function collegaDettatura(btnEl, inputEl, lang = 'it-IT') {
@@ -241,11 +249,11 @@ function collegaDettatura(btnEl, inputEl, lang = 'it-IT') {
     if (attivo && rec) { rec.stop(); return; }
     fermaDettaturaAttiva();
     rec = new SR();
+    activeSpeechRec = rec;
     rec.lang = lang;
     rec.interimResults = false;
     rec.maxAlternatives = 1;
     attivo = true;
-    _dettaturaAttiva = rec;
     const origTxt = btnEl.textContent;
     btnEl.textContent = '🔴 Ascolto…';
     btnEl.classList.add('mic-on');
@@ -261,11 +269,11 @@ function collegaDettatura(btnEl, inputEl, lang = 'it-IT') {
     rec.onerror = () => toast('Microfono non disponibile o permesso negato');
     rec.onend = () => {
       attivo = false;
-      if (_dettaturaAttiva === rec) _dettaturaAttiva = null;
+      if (activeSpeechRec === rec) activeSpeechRec = null;
       btnEl.textContent = origTxt;
       btnEl.classList.remove('mic-on');
     };
-    try { rec.start(); } catch { attivo = false; _dettaturaAttiva = null; btnEl.textContent = origTxt; }
+    try { rec.start(); } catch { attivo = false; if (activeSpeechRec === rec) activeSpeechRec = null; btnEl.textContent = origTxt; }
   };
 }
 
@@ -277,11 +285,10 @@ function vStatistiche(annoParam) {
   const anno = annoParam || anni[0];
 
   const filtraAnno = s => anno === 'tutti' || s.data?.startsWith(anno);
-  // Conta nei ricavi i servizi svolti/fatturati/pagati/confermati + eventuali annullati con penale!
-  const validi = db.servizi.filter(s => filtraAnno(s) && validoContabile(s));
-  const maturati = validi.filter(s => ['confermata', 'svolta', 'fatturata', 'pagata'].includes(s.stato) || (s.isPenale && numOr(s.penalePct, 50) > 0));
-  const incassati = validi.filter(s => s.stato === 'pagata');
-  const daInc = validi.filter(s => s.stato === 'fatturata');
+  // Conta nei ricavi i servizi confermati/svolti/fatturati/pagati + eventuali annullati con penale > 0
+  const maturati = db.servizi.filter(s => filtraAnno(s) && validoContabile(s));
+  const incassati = maturati.filter(s => s.stato === 'pagata');
+  const daInc = maturati.filter(s => s.stato === 'fatturata');
   const oggi = oggiISO();
   const scaduti = daInc.filter(s => scadenzaPagamento(s) && scadenzaPagamento(s) < oggi);
 
@@ -305,11 +312,14 @@ function vStatistiche(annoParam) {
     const sv = maturati.filter(s => s.agenziaId === ag.id);
     const tot = sv.reduce((a, s) => a + calcola(s).totale, 0);
     const inc = sv.filter(s => s.stato === 'fatturata').reduce((a, s) => a + calcola(s).totale, 0);
-    const pagatiConDate = sv.filter(s => s.stato === 'pagata' && isRealDateISO(s.dataFattura) && isRealDateISO(s.dataPagamento));
-    const ggMedi = pagatiConDate.length
-      ? Math.round(pagatiConDate.reduce((a, s) => a + (new Date(s.dataPagamento) - new Date(s.dataFattura)) / 86400000, 0) / pagatiConDate.length)
+    const giorniInc = sv
+      .filter(s => s.stato === 'pagata' && s.dataFattura && s.dataPagamento)
+      .map(s => (new Date(s.dataPagamento) - new Date(s.dataFattura)) / 86400000)
+      .filter(d => Number.isFinite(d));
+    const ggMedi = giorniInc.length
+      ? Math.round(giorniInc.reduce((a, d) => a + d, 0) / giorniInc.length)
       : null;
-    const pattuiti = num(ag.giorniPagamento) || num(db.profilo.giorniPagamento) || 30;
+    const pattuiti = numOr(ag.giorniPagamento, numOr(db.profilo.giorniPagamento, 30));
     return { ag, n: sv.length, tot, inc, ggMedi, pattuiti };
   }).filter(x => x.n > 0).sort((a, b) => b.tot - a.tot);
 

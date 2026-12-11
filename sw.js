@@ -1,5 +1,5 @@
 // Service worker: rende i file dell'app utilizzabili offline quando pubblicata su GitHub Pages / HTTPS.
-const CACHE = 'guidapa-v24';
+const CACHE = 'guidapa-v19';
 const FILES = [
   './',
   './index.html',
@@ -24,12 +24,9 @@ self.addEventListener('install', e =>
   e.waitUntil(
     caches.open(CACHE)
       .then(c => Promise.allSettled(FILES.map(f => c.add(new Request(f, { cache: 'reload' })))))
+      .then(() => self.skipWaiting())
   )
 );
-
-self.addEventListener('message', e => {
-  if (e.data === 'SKIP_WAITING') self.skipWaiting();
-});
 
 self.addEventListener('activate', e =>
   e.waitUntil(
@@ -47,13 +44,19 @@ self.addEventListener('fetch', e => {
   e.respondWith(
     fetch(e.request)
       .then(r => {
-        if (r && r.ok) {
+        // Salva in cache solo risposte 200 complete (evita 206 Partial Content dei PDF e duplicati ?v=...)
+        if (r && r.status === 200 && r.type === 'basic') {
           const copy = r.clone();
-          const cleanReq = new Request(u.origin + u.pathname);
-          caches.open(CACHE).then(c => c.put(cleanReq, copy));
+          const keyUrl = u.origin + u.pathname;
+          caches.open(CACHE).then(c => c.put(keyUrl, copy)).catch(() => {});
         }
         return r;
       })
-      .catch(() => caches.match(e.request, { ignoreSearch: true }))
+      .catch(async () => {
+        const hit = await caches.match(e.request, { ignoreSearch: true });
+        if (hit) return hit;
+        if (e.request.mode === 'navigate') return caches.match('./index.html');
+        return Response.error();
+      })
   );
 });

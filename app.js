@@ -1516,7 +1516,7 @@ function vImpostazioni() {
       <button class="btn" type="button" id="btnForceUpdate">🔄 Aggiorna versione app</button>
       <button class="btn danger" id="btnReset">Cancella tutti i dati</button>
     </div>
-    <p class="muted small">Versione app: <b>v20</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
+    <p class="muted small">Versione app: <b>v21</b> · ${db.servizi.length} servizi · ${db.agenzie.length} agenzie · ${db.siti.length} siti</p>
   </section>`;
 
   $('#fProf').addEventListener('submit', e => {

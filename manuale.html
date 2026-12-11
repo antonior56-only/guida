@@ -113,9 +113,9 @@
   <header class="cover">
     <span class="tag">Manuale Operativo Completo</span>
     <h1>🧭 GuidaPA</h1>
-    <p class="sub">Applicazione web progressiva (PWA) per la gestione delle proposte delle agenzie, dei preventivi, delle fatture e della conduzione dei tour guidati tra <b>Palermo, Monreale e Cefalù</b>.</p>
+    <p class="sub">Applicazione web progressiva (PWA) per la gestione delle proposte delle agenzie, dei preventivi, della fatturazione e della conduzione dei tour guidati tra <b>Palermo, Monreale e Cefalù</b>.</p>
     <p style="margin:0;font-size:9.5pt;color:#5b5048">
-      Versione v23 · Supporto Offline · Cloud JSONBin.io · Assistente Google Gemini AI · Fatture &amp; SDI · Piano Pioggia al coperto
+      Versione v21 · 48 Siti &amp; 15 Pacchetti · Mappa Stradale · Cloud JSONBin.io · Google Gemini AI · Piano Pioggia · Crociere &amp; Estratto Conto
     </p>
   </header>
 
@@ -127,11 +127,11 @@
       <li><a href="#cap3">Installare GuidaPA sullo smartphone (Android e iPhone)</a></li>
       <li><a href="#cap4">Salvataggio Cloud con JSONBin.io (PC ↔ Telefono)</a></li>
       <li><a href="#cap5">Assistente AI Google Gemini (creazione API Key e uso)</a></li>
-      <li><a href="#cap6">Configurazione iniziale: Profilo, Agenzie e Siti</a></li>
-      <li><a href="#cap7">Gestire le richieste dalle agenzie, Preventivi e Fatture</a></li>
-      <li><a href="#cap8">Modalità Tour sul campo, QR Code e Report finale</a></li>
+      <li><a href="#cap6">Configurazione: Profilo, Agenzie, 48 Siti, Cartelletta e POI</a></li>
+      <li><a href="#cap7">Richieste, Calendario .ics, Crociere, Preventivi e Fatture</a></li>
+      <li><a href="#cap8">Modalità Tour, Mappa Stradale, Scontrini, QR Ospiti e Report</a></li>
       <li><a href="#cap9">Pulsante Cattivo Tempo (Piano Pioggia al coperto)</a></li>
-      <li><a href="#cap10">Sicurezza, Privacy, Backup e domande frequenti</a></li>
+      <li><a href="#cap10">Sicurezza, Privacy, Backup completo e domande frequenti</a></li>
     </ol>
   </nav>
 
@@ -139,11 +139,11 @@
     <h2>1. Come funziona GuidaPA (PC, Telefono e Offline)</h2>
     <p><b>GuidaPA</b> è progettata su misura per una guida turistica abilitata che lavora su chiamata di agenzie, tour operator e compagnie crocieristiche tra Palermo, Monreale e Cefalù. Unisce due momenti di lavoro distinti:</p>
     <ul>
-      <li><b>A casa / alla scrivania (PC o tablet):</b> raccogli in un unico posto le richieste che arrivano sparse su WhatsApp ed email, controlli subito sovrapposizioni d'agenda o chiusure dei monumenti, calcoli il preventivo col listino dedicato di ciascuna agenzia, stampi e invii preventivi e fatture di cortesia/pro-forma, copi i dati per lo SDI e tieni sotto controllo scadenze d'incasso e solleciti.</li>
-      <li><b>Sul campo coi turisti (Smartphone, anche senza rete):</b> controlli i tempi di ogni tappa rispetto all'orario limite di rientro nave/volo, conti rapidamente i partecipanti, mostri il QR del punto di ritrovo, attivi in un tocco il <b>Piano Pioggia al coperto</b>, consulti aneddoti con <b>Gemini AI</b>, mandi messaggi rapidi all'autista e a fine servizio invii il report all'agenzia.</li>
+      <li><b>A casa / alla scrivania (PC o tablet):</b> raccogli in un unico posto le richieste che arrivano sparse su WhatsApp ed email (estraendo i dati in automatico con Gemini), esporti gli appuntamenti nel <b>Calendario (.ics)</b>, controlli sovrapposizioni d'agenda, chiusure e tempi di rientro nave, calcoli preventivi (anche con gratuità/riduzioni scolastiche), emetti <b>estratti conto cumulativi mensili per agenzia</b> e invii in 1 clic solleciti cortesi per le fatture scadute.</li>
+      <li><b>Sul campo coi turisti (Smartphone, anche senza rete):</b> controlli i tempi live di ogni tappa e il conto alla rovescia <b>"Tutti a bordo"</b> per le crociere, segui il percorso pedonale/stradale sulla mappa integrata o apri l'intero itinerario su Google Maps, conti i partecipanti e le radioguide, mostri la <b>Cartelletta tavole zoomabili</b> e il <b>QR Scheda Ospiti</b>, fotografi gli <b>scontrini delle spese anticipate</b>, attivi il <b>Piano Pioggia al coperto</b> e a fine visita generi il report con giustificativi allegati.</li>
     </ul>
     <div class="box sec">
-      <b>Funzionamento ibrido Offline + Cloud:</b> ogni modifica viene salvata all'istante nella memoria interna del dispositivo (<code>localStorage</code> per i dati e <code>IndexedDB</code> per le immagini della Cartelletta digitale su HTTPS), così non perdi mai nulla nemmeno dentro una chiesa o nei vicoli di Ballarò senza segnale. Quando configuri <b>JSONBin.io</b>, l'app sincronizza automaticamente i dati tra il tuo PC e il tuo telefono appena c'è connessione.
+      <b>Funzionamento ibrido Offline + Cloud + IndexedDB:</b> i dati dei servizi vengono salvati all'istante in <code>localStorage</code>, mentre le foto della Cartelletta didattica e degli scontrini vengono archiviate in <code>IndexedDB</code> per non saturare mai la memoria. Con <b>JSONBin.io</b> sincronizzi automaticamente PC e smartphone appena c'è connessione.
     </div>
   </section>
 
@@ -236,69 +236,56 @@
     </ol>
 
     <h3>Cosa puoi chiedere a Gemini prima e durante il tour</h3>
-    <p>Premendo <b>✨ Approfondisci con Gemini</b> (nella scheda servizio) oppure <b>✨ Chiedi a Gemini</b> / l'icona <b>✨</b> accanto a ogni tappa (in Modalità Tour), l'assistente conosce già automaticamente le tappe scelte, la lingua del gruppo, il numero di partecipanti e le eventuali esigenze speciali:</p>
+    <p>Premendo <b>✨ Gemini AI</b> (nella scheda servizio) oppure <b>✨ Chiedi a Gemini</b> / l'icona <b>✨</b> accanto a ogni tappa (in Modalità Tour), l'assistente conosce già le tappe scelte, la lingua del gruppo, il numero di partecipanti e le esigenze speciali. <b>Risponde sempre in italiano per la guida</b>, fornendo le traduzioni mirate quando richiesto:</p>
     <ul>
       <li><b>🎭 Aneddoti e curiosità:</b> dettagli iconografici, storie poco note e leggende popolari (distinguendo sempre la storia documentata dalla leggenda).</li>
       <li><b>🌍 Legami col paese/lingua del gruppo:</b> es. legami normanni o inglesi (Guglielmo II e Giovanna d'Inghilterra, gli Ingham-Whitaker), svevi/tedeschi (Federico II), francesi, spagnoli/aragonesi.</li>
       <li><b>🍋 Gastronomia e tradizioni vicine:</b> origine araba e monastica dei piatti, street food dei mercati storici, dolci delle feste.</li>
-      <li><b>🗣️ Frasi e termini nella lingua del tour:</b> introduzione pronta e mini-glossario tecnico (es. <i>muqarnas</i>, chiostro binato, tarsie laviche, pantocratore) già tradotto nella lingua degli ospiti.</li>
-      <li><b>Domanda libera di un turista:</b> scrivi qualsiasi curiosità emersa durante la passeggiata.</li>
+      <li><b>🗣️ Glossario termini nella lingua del tour:</b> spiegazione in italiano dei termini architettonici/artistici chiave (es. <i>muqarnas</i>, chiostro binato, tarsie laviche, pantocratore) con l'esatta traduzione accanto nella lingua degli ospiti.</li>
+      <li><b>👨‍👩‍👧 Coinvolgere il gruppo / Domanda libera:</b> quiz visivi ("caccia al dettaglio") o risposta rapida a qualsiasi curiosità fatta da un turista.</li>
     </ul>
     <div class="box">
-      <b>📌 Trucco per lavorare senza rete:</b> quando prepari il tour da casa (o mentre hai campo), clicca su <b>📌 Salva offline nel tour</b> sopra le risposte migliori di Gemini. Gli appunti resteranno salvati dentro quel servizio e potrai leggerli in <b>Modalità Tour</b> anche dentro il Duomo o nei vicoli senza connessione!
+      <b>📌 Trucco per lavorare senza rete (e in cuffia):</b> clicca su <b>📌 Salva offline nel tour</b> sopra le risposte migliori di Gemini. Gli appunti resteranno salvati dentro quel servizio (leggibili anche offline dentro il Duomo) e potrai anche ascoltarli con voce sintetizzata tramite <b>🔊 Ascolta</b>!
     </div>
   </section>
 
   <section id="cap6" class="page-break">
-    <h2>6. Configurazione iniziale: Profilo, Agenzie e Siti</h2>
+    <h2>6. Configurazione: Profilo, Agenzie, 48 Siti, Cartelletta e POI</h2>
     <ul>
-      <li><b>⚙️ Profilo, regime fiscale e bollo:</b> inserisci nome, cognome, tesserino, P.IVA/C.F., IBAN, il tuo <b>regime fiscale</b> (<i>Forfettario/Esente IVA</i>, <i>Ritenuta d'acconto</i> o <i>Ordinario IVA</i>), l'eventuale addebito automatico della <b>marca da bollo da 2,00 €</b> sopra i 77,47 € e le tariffe standard.</li>
-      <li><b>🏢 Agenzie:</b> registra ogni agenzia/tour operator con referente, contatti, P.IVA/Codice SDI, giorni di pagamento pattuiti (es. 30 o 60 giorni) ed eventuali <b>tariffe concordate dedicate</b> che sovrascrivono in automatico il listino standard.</li>
-      <li><b>🏛️ Siti, 🖼️ Cartelletta digitale e ⭐ Punti di fiducia (POI):</b> trovi 30 siti precaricati completi di coordinate GPS, fasce orarie, link ufficiale <code>🌐</code> e pulsante <b>🖼️ Cartelletta</b> con tavole didattiche vettoriali offline e possibilità di caricare le tue piantine/foto zoomabili (<code>1×</code>, <code>2×</code>, <code>3×</code>). Sotto l'elenco dei siti puoi gestire anche i tuoi <b>⭐ Punti di fiducia</b> (pasticcerie oneste, botteghe artigiane, punti ombra, panorami) che appaiono sulla tua mappa senza mai finire nei preventivi delle agenzie.</li>
+      <li><b>⚙️ Profilo, regime fiscale e bollo:</b> inserisci nome, cognome, tesserino, P.IVA/C.F., IBAN, il tuo <b>regime fiscale</b> (<i>Forfettario/Esente IVA</i>, <i>Ritenuta d'acconto</i> o <i>Ordinario IVA</i>), l'addebito automatico della <b>marca da bollo da 2,00 €</b> per importi esenti superiori a 77,47 € e le tariffe standard.</li>
+      <li><b>🏢 Agenzie ed Estratto conto mensile:</b> registra ogni agenzia/tour operator con referente, contatti, giorni di pagamento pattuiti (es. 0, 30 o 60 giorni) ed eventuali <b>tariffe concordate dedicate</b>. Su ogni scheda agenzia trovi il pulsante <b>🧾 Estratto conto / Fattura mese</b> per generare il riepilogo mensile (compensi + spese anticipate esenti art. 15), inviarlo su WhatsApp/Email o stamparlo in PDF e <b>segnare in blocco</b> tutti i servizi selezionati come <i>Fatturati</i> o <i>Pagati</i> con un unico numero di fattura cumulativa.</li>
+      <li><b>🏛️ Catalogo di 48 Siti, 🖼️ Cartelletta digitale e ⭐ 14 Punti di fiducia (POI):</b> trovi <b>48 tappe precaricate</b> tra Palermo (Arabo-Normanna, Barocco, Oratori del Serpotta di Santa Cita e San Lorenzo, Kalsa, Mercati, Liberty, Luoghi della Memoria, Monte Pellegrino), Monreale e Cefalù/Gibilmanna, complete di coordinate GPS, fasce orarie feriali/festive, costi, link ufficiale <code>🌐</code> e pulsante <b>🖼️ Cartelletta</b> con tavole didattiche SVG offline e possibilità di aggiungere tue immagini zoomabili (<code>1×</code>, <code>2×</code>, <code>3×</code>) salvate in <code>IndexedDB</code>. In basso gestisci i tuoi <b>⭐ Punti di fiducia</b> (pasticcerie, botteghe artigiane, punti ombra, fontanelle, belvedere) visibili sulla mappa guida ma mai inclusi nei preventivi.</li>
     </ul>
   </section>
 
   <section id="cap7">
-    <h2>7. Gestire le richieste dalle agenzie, Preventivi e Fatture</h2>
+    <h2>7. Richieste, Calendario .ics, Crociere, Preventivi e Fatture</h2>
     <ol>
-      <li><b>Inserimento richiesta (anche automatico da testo):</b> clicca <b>+ Nuova richiesta</b>, incolla il messaggio WhatsApp/email ricevuto e premi <b>🪄 Compila campi dal testo (Gemini)</b> per estrarre automaticamente data, ora, pax, lingua, punto d'incontro, tappe, contatti e radioguide (oppure compilali a mano). Puoi anche indicare fornitore e costo delle <b>🎧 Radioguide (whispers)</b>.</li>
-      <li><b>Pacchetti pronti, slot prenotati e ottimizzazione ordine:</b> puoi caricare in 1 clic uno degli <b>📦 Itinerari tipo</b> (o salvare i tuoi pacchetti personalizzati con <b>💾 Salva come pacchetto</b>). Su ogni tappa puoi segnare l'<b>🎟️ Orario slot prenotato e codice PNR/voucher</b> (es. Cappella Palatina). Premendo <b>🧭 Ottimizza ordine</b>, GuidaPA riordina le tappe partendo dal <b>Punto d'incontro</b> in base a vicinanza, fasce d'apertura e slot prenotati. Nel pannello destro segnala in automatico:
+      <li><b>Inserimento richiesta ed estrazione AI:</b> clicca <b>+ Nuova richiesta</b> (lingua predefinita: <i>Italiano</i>), incolla il messaggio WhatsApp/email ricevuto e premi <b>✨ Compila campi dal testo (Gemini)</b> per compilare automaticamente agenzia, riferimento, data, ora, pax, lingua, punto d'incontro, tappe, contatti, radioguide ed eventuale orario <i>"Tutti a bordo"</i>.</li>
+      <li><b>🔎 Ricerca globale e 📅 Esportazione Calendario (<code>.ics</code>):</b> nella scheda <b>📥 Richieste</b> puoi cercare istantaneamente in tutto lo storico per <i>codice voucher slot, n° fattura/preventivo, rif. pratica, capogruppo, hotel, autista, nomi partecipanti o note</i>, filtrare per date (<i>Dal / Al</i>) o spuntare <b>⏰ solo fatture scadute</b>. Dalla barra superiore del servizio (<b>📅 Calendario</b>) o dall'<b>📅 Agenda mensile</b> (<b>📅 Esporta .ics</b>) scarichi l'appuntamento per <b>Google Calendar, Calendario iPhone o Outlook</b> completo di 2 sveglie automatiche (12h e 1h prima).</li>
+      <li><b>15 Pacchetti pronti, slot prenotati e ottimizzazione percorso:</b> carica uno dei <b>15 📦 Itinerari tipo</b> (o salva i tuoi con <b>💾 Salva come pacchetto</b>), inserisci eventuali <b>🎟️ Slot prenotati e codici PNR/voucher</b> e premi <b>🧭 Ottimizza ordine</b> (oppure usa <b>↑ Su / ↓ Giù</b>). La durata totale della scaletta ricalcola automaticamente sia i tempi di visita sia i <b>tempi reali di spostamento</b> a piedi o in bus tra una tappa e l'altra partendo dal punto d'incontro. Con <b>🗺️ Percorso (Google Maps ↗)</b> apri l'intero itinerario multi-tappa su Google Maps.</li>
+      <li><b>🚢 Modalità Crociera ("Tutti a bordo"), 🎟️ Scolaresche e 🎧 Soglia Radioguide:</b>
         <ul>
-          <li>⚠️ eventuali <b>sovrapposizioni d'orario</b> con altri servizi già in agenda;</li>
-          <li>📅 <b>date critiche siciliane</b> (<i>Prima domenica gratuita dei musei regionali</i>, <i>Festino di Santa Rosalia 14–15/7</i>, <i>SS. Salvatore a Cefalù 2–6/8</i>, <i>Settimana Santa</i>, <i>Maratona di Palermo</i> e festività nazionali);</li>
-          <li>🚫 siti <b>chiusi</b> o ⏰ arrivi previsti <b>fuori fascia d'apertura / oltre lo slot</b>;</li>
-          <li>⏱️ durata complessiva superiore alle ore previste.</li>
+          <li><b>Gruppi Crociera:</b> aprendo <i>🚢 Gruppo Crociera</i> e indicando l'orario <b>"Tutti a bordo"</b> della nave e il margine varchi terminal (default <code>20'</code>), l'app calcola l'<b>ora massima di partenza dall'ultima tappa</b> in base al tempo di rientro verso la Stazione Marittima e ti avvisa se la scaletta sfora.</li>
+          <li><b>Gratuità, Ridotti e Scuole:</b> sotto <i>Ingressi inclusi</i> puoi aprire <i>🎟️ Gratuità / Ridotti / Scolaresche</i> per distinguere biglietti interi, ridotti e gratuiti (col tasto rapido <b>🎓 Regola scuola: 1 docente gratis ogni 10 pax</b>), riportati in automatico anche nel Preventivo.</li>
+          <li><b>Avvisi automatici intelligenti:</b> il pannello destro segnala sovrapposizioni d'agenda, chiusure settimanali, arrivi fuori fascia/slot, <b>date critiche siciliane</b> (<i>1ª domenica del mese gratuita</i>, <i>Festino 14–15/7</i>, <i>SS. Salvatore a Cefalù 2–6/8</i>, <i>Settimana Santa</i>, <i>Maratona di Palermo</i>, <i>23 maggio / 19 luglio</i>, <i>Gibilmanna</i>) e l'<b>obbligo radioguide</b> quando i <code>pax</code> superano la soglia dei monumenti in programma (≥ 10 pax per Monreale, Palatina, Cattedrale, Duomo di Cefalù; ≥ 15 pax negli altri interni) ma le radioguide risultano ancora <i>"Non previste"</i>.</li>
         </ul>
       </li>
-      <li><b>📲 Messaggi della vigilia, Penali e Statistiche:</b> la sera prima del tour premi <b>📲 Vigilia</b> (dalla schermata <i>Oggi → Domani</i> o dalla scheda servizio) per inviare su WhatsApp la riconferma già tradotta nella lingua del capogruppo e quella per l'autista. Se un gruppo annulla sotto data, aprendo <b>⚖️ Cancellazione sotto data / No-show</b> applichi la penale (es. 50% o 100%) liberando contemporaneamente lo slot in agenda. Nella scheda <b>📊 Statistiche</b> controlli fatturato mensile, tempi medi reali di pagamento per ogni agenzia, lingue e siti più richiesti.</li>
-      <li><b>Preventivo in 1 clic:</b> salva e premi <b>📄 Preventivo</b>. Puoi premere <b>📋 Copia testo per WhatsApp/email</b> per rispondere subito in chat, oppure <b>🖨️ Stampa / Salva PDF</b> (scegliendo <i>"Salva come PDF"</i> nella finestra di stampa) per ottenere un documento intestato e numerato progressivamente.</li>
-      <li><b>Gestione rapida nell'elenco Richieste (anche per servizi passati):</b> nella sezione <b>📥 Richieste</b> la spunta <i>mostra passati</i> è attiva di default e resta invariata anche quando cambi filtro di stato (<code>Tutte</code>, <code>Nuova</code>, <code>Confermata</code>, <code>Svolta</code>, ecc.). Su ogni singola scheda in elenco hai subito a disposizione la <b>tendina di cambio stato rapido</b> (che imposta in automatico la data di fattura o d'incasso), insieme ai pulsanti <b>✏️ Modifica</b>, <b>🧾 Fattura</b> e <b>🗑 Elimina</b>.</li>
-      <li><b>🧾 Fattura di cortesia / Pro-forma, dati SDI e Solleciti:</b> cliccando <b>🧾 Fattura</b> (dalla scheda servizio o dall'elenco <i>Richieste</i>) apri il documento impaginato e numerato progressivamente (con contatore separato dai preventivi) pronto per <b>🖨️ Stampa / Salva PDF</b>. Dalla barra in alto puoi:
-        <ul>
-          <li>scegliere tra <b>Fattura di cortesia</b> e <b>Avviso di parcella / Pro-forma</b> e modificare al volo numero e data fattura;</li>
-          <li>includere con una spunta le eventuali <b>spese anticipate in Modalità Tour</b> come rimborso art. 15 DPR 633/72;</li>
-          <li>premere <b>📋 Copia dati per SDI</b> per copiare uno schema pronto da incollare nel portale di fatturazione elettronica (Agenzia delle Entrate, Aruba, ecc.);</li>
-          <li>inviare subito il riepilogo con <b>✉️ Apri Email pronta</b> o <b>💬 Invia su WhatsApp</b> (con importo, scadenza, IBAN e causale consigliata) e aggiornare lo stato con <b>✔ Segna come Fatturata</b> o <b>💶 Segna come Pagata</b>;</li>
-          <li>per le fatture scadute, utilizzare la barra di avviso automatica con i pulsanti <b>🔔 Sollecito via Email</b>, <b>🔔 Sollecito WhatsApp</b> e <b>📋 Copia sollecito</b>.</li>
-        </ul>
-        Con <b>📊 Esporta servizi (Excel/CSV)</b> in <i>Profilo e dati</i> puoi inoltre scaricare il riepilogo completo per il commercialista.
-      </li>
+      <li><b>📲 Messaggi Vigilia con Dress Code automatico:</b> premendo <b>📲 Vigilia</b>, GuidaPA prepara i messaggi WhatsApp per capogruppo (nella sua lingua), autista e agenzia, aggiungendo automaticamente — se l'itinerario lo richiede — i promemoria nella lingua del gruppo su <b>👗 abbigliamento consono nei luoghi sacri</b> (spalle e ginocchia coperte), <b>🛃 controlli metal detector a Palazzo dei Normanni</b> e <b>🎫 documenti per riduzioni/scolaresche</b>.</li>
+      <li><b>Preventivo, Penali, Fatture e 📨 Sollecito gentile:</b> genera il PDF con <b>📄 Preventivo → 🖨️ Stampa / Salva PDF</b> (o applica una penale sotto data liberando lo slot in agenda). Quando una fattura supera la scadenza pattuita con l'agenzia, sia in <b>🏠 Oggi</b> sia nella scheda servizio compare il pulsante <b>📨 Sollecito gentile</b> con messaggio cortese già compilato (n° fattura, data servizio, importo + eventuali spese anticipate, IBAN) pronto per WhatsApp o Email.</li>
     </ol>
   </section>
 
   <section id="cap8" class="page-break">
-    <h2>8. Modalità Tour sul campo, QR Code e Report finale</h2>
-    <p>Il giorno della visita apri la scheda <b>🚶 Tour</b> (oppure tocca il pulsante arancione <b>▶ Modalità tour</b> in <b>🏠 Oggi</b>). La schermata mantiene attivo il display quando supportato dal telefono e offre:</p>
+    <h2>8. Modalità Tour, Mappa Stradale, Scontrini, QR Ospiti e Report</h2>
+    <p>Il giorno della visita apri la scheda <b>🚶 Tour</b> (o tocca <b>▶ Modalità tour</b> in <b>🏠 Oggi</b>). Layout e controlli sono ottimizzati sia per smartphone (uso con una mano) sia per PC/tablet:</p>
     <ul>
-      <li><b>Barra di stato e margine rientro:</b> in cima vedi l'ora attuale, la <b>fine prevista ricalcolata dal vivo</b> e quanti minuti di margine hai rispetto alla fine del servizio o all'orario limite nave/volo (verde = in orario, giallo = margine sotto 15', rosso = ritardo previsto).</li>
-      <li><b>👥 Conta partecipanti:</b> due pulsanti giganti <code>−</code> e <code>+</code> pensati per contare il gruppo con una mano sola senza guardare lo schermo (con vibrazione sul telefono). Quando raggiungi il totale previsto il riquadro diventa verde. Se hai incollato l'elenco nominativo, puoi fare anche l'appello per nome.</li>
-      <li><b>🗺️ Percorso live:</b> premi <b>▶ Inizia</b> all'ingresso di ogni sito e <b>■ Fine</b> all'uscita. L'app mostra da quanti minuti sei nella tappa, quanto tempo resta e registra il numero di presenti contati.</li>
-      <li><b>🗺️ Mappa interattiva integrata e 📡 Geofencing GPS tappe:</b> apri la tendina <i>Mappa live del tour</i> per vedere direttamente dentro l'app il tracciato delle tappe numerate, i tuoi <b>⭐ POI</b>, i <b>🚻 Bagni</b>, gli <b>🚌 Stalli Bus</b> e il pallino blu della tua posizione. Attivando <b>📡 GPS tappe</b>, l'app calcola la distanza in metri da ogni monumento, ti propone in automatico di avviare il timer quando arrivi entro ~85 metri dalla tappa e ti avvisa se ti stai allontanando da una tappa lasciata aperta.</li>
-      <li><b>🖼️ Cartelletta tavole zoomabili e 🔊 Ripasso vocale in cuffia:</b> accanto a ogni tappa il tasto <b>🖼️</b> apre a tutto schermo schemi architettonici e immagini didattiche ingrandibili da mostrare agli ospiti; il tasto <b>🔊 Ascolta in cuffia</b> ti legge con voce sintetizzata (con Play/Pausa e velocità <code>1×/1.25×</code>) le note delle tappe e gli appunti AI mentre raggiungi il punto d'incontro.</li>
-      <li><b>📱 QR Scheda Ospiti e apertura automatica Apple/Google Maps:</b> oltre al QR della sola mappa, il pulsante <b>📱 QR Scheda Ospiti (Programma + Ritrovo)</b> permette ai turisti di aprire sul proprio smartphone una pagina pulita nella loro lingua (senza alcun prezzo o dato riservato) con il tuo contatto WhatsApp, le tappe della giornata, il punto/orario di ritrovo e l'apertura automatica di <b>Apple Maps</b> su iPhone o <b>Google Maps</b> su Android.</li>
-      <li><b>🎧 Contatore Radioguide (Whispers) e 🎟️ Slot in evidenza:</b> segna quante radioguide consegni e quante ne ritiri a fine visita (l'app ti avvisa se mancano ricevitori prima della chiusura del tour); su ogni tappa vedi subito orario slot e codice voucher prenotato.</li>
-      <li><b>🚻 Bagni per gruppi, 🚌 Stalli Bus / ZTL e 🎤 Dettatura vocale:</b> col pulsante <b>🚻 Bagni &amp; 🚌 Stalli Bus</b> consulti toilette adatte ai gruppi e punti carico/scarico pullman per Palermo, Monreale e Cefalù (inviando la posizione GPS direttamente su WhatsApp all'autista). Coi pulsanti microfono <b>🎤</b> detti a voce spese, note e imprevisti mentre cammini.</li>
-      <li><b>🏁 Chiusura tour e Report agenzia:</b> a fine servizio premi <b>🏁 Chiudi tour e crea report</b>. Il servizio passa automaticamente allo stato <b>Svolta</b> e si apre il resoconto completo (orari effettivi di ogni tappa, partecipanti contati, spese anticipate e note), pronto da inviare con un clic su WhatsApp o via email all'agenzia.</li>
+      <li><b>Barra di stato, tempi live e allerta Crociera:</b> in alto vedi l'orologio, la <b>fine prevista ricalcolata dal vivo</b> (tenendo conto anche di eventuali slot futuri e orari oltre la mezzanotte) e il margine di rientro. Per i gruppi crociera con <i>"Tutti a bordo"</i> impostato, mostra il conto alla rovescia fino all'ora massima di partenza per il Porto, diventando <b>arancione a ≤ 45'</b> e <b>rosso a ≤ 30'</b>.</li>
+      <li><b>👥 Conta partecipanti e 🎧 Contatore Radioguide (Whispers):</b> pulsanti grandi <code>−</code> / <code>+</code> con vibrazione, appello nominativo (compatibile anche con omonimi nella lista) e registro dei ricevitori consegnati e riconsegnati con avviso automatico se mancano apparecchi alla chiusura del tour.</li>
+      <li><b>🗺️ Mappa live con percorso stradale/pedonale e 📡 Geofencing GPS:</b> la mappa integrata traccia il percorso reale lungo strade e vicoli tra punto d'incontro e tappe (con distanza in km, vista Strade o <b>🛰️ Satellite</b>, e fallback offline automatico), mostrando <b>⭐ Miei POI</b>, <b>🚻 Bagni</b> e <b>🚌 Stalli Bus</b>. Con <b>📡 GPS tappe</b> attivo, l'app mostra la distanza in metri da ogni monumento, propone di avviare la tappa quando arrivi entro ~85 m e ti avvisa se ti allontani lasciandola aperta. Sopra l'elenco tappe, il pulsante <b>🗺️ Percorso (Google Maps ↗)</b> apre in un tocco l'intero itinerario su Google Maps.</li>
+      <li><b>🖼️ Cartelletta zoomabile, 🔊 Ripasso in cuffia e 🎤 Dettatura vocale:</b> apri le tavole storiche con <b>🖼️</b>, riascolta note e appunti AI con <b>🔊 Ascolta in cuffia</b> (Play/Pausa, <code>1×/1.25×</code>) e detta a voce spese o imprevisti nel diario coi pulsanti microfono <b>🎤</b>.</li>
+      <li><b>📱 QR Scheda Ospiti multilingua:</b> i turisti inquadrano il QR per aprire sul proprio telefono una pagina nella loro lingua (senza prezzi né dati d'agenzia) con contatto WhatsApp della guida, punto e ora di ritrovo, orario <i>Tutti a bordo</i> se previsto, elenco tappe con apertura automatica di <b>Apple Maps</b> (iPhone) o <b>Google Maps</b> (Android) e riquadro <b>ℹ️ Consigli utili</b> (dress code chiese, metal detector, documenti).</li>
+      <li><b>💶 Spese anticipate con 📷 Foto scontrini e 📄 Report finale:</b> accanto a ogni spesa anticipata puoi scattare o allegare la <b>foto dello scontrino/biglietto</b> (<code>📷</code>, salvata in <code>IndexedDB</code> e visualizzabile con <code>🧾 Foto</code>). Premendo <b>🏁 Chiudi tour e crea report</b>, il servizio passa a <b>Svolta</b> e puoi copiare/inviare il testo all'agenzia oppure premere <b>🖨️ Stampa report + scontrini</b> per esportare in un unico PDF il resoconto con tutte le foto dei giustificativi allegate.</li>
     </ul>
   </section>
 
@@ -308,23 +295,23 @@
     <ol>
       <li><b>Analisi istantanea (funziona anche offline):</b> l'app individua tutte le tappe all'aperto (☀️) non ancora svolte e propone per ciascuna la migliore alternativa al coperto (🏛️) nella <b>stessa zona</b> (es. <i>Chiesa del Gesù</i> o <i>Oratori del Serpotta</i> al posto dei mercati e piazze a Palermo; <i>Museo Mandralisca</i> o <i>Osterio Magno</i> al posto della Rocca o del Lavatoio a Cefalù), escludendo automaticamente i musei chiusi in quel giorno della settimana.</li>
       <li><b>Personalizzazione e anteprima tempi:</b> per ogni tappa puoi scegliere dal menu a tendina un altro monumento al chiuso, mantenere la tappa o rimuoverla, confrontando subito la durata totale prima e dopo.</li>
-      <li><b>Consigli logistici con Gemini (opzionale):</b> premendo <b>✨ Consigli pioggia con Gemini</b> ottieni suggerimenti su portici, passaggi riparati, caffè storici vicini per far sostare il gruppo all'asciutto e una frase positiva nella lingua del tour per presentare la variazione agli ospiti.</li>
+      <li><b>Consigli logistici con Gemini (opzionale):</b> premendo <b>✨ Consigli pioggia con Gemini</b> ottieni suggerimenti in italiano su portici, passaggi riparati, caffè storici vicini per far sostare il gruppo all'asciutto e come presentare in modo brillante la variazione agli ospiti.</li>
       <li><b>Applicazione e ripristino:</b> premendo <b>✅ Applica variante al coperto</b>, le tappe già visitate vengono preservate, il percorso residuo viene aggiornato e la variazione viene annotata automaticamente nel <b>Diario del tour</b> (così comparirà anche nel report finale per l'agenzia). Se più tardi torna il sole, riaprendo la stessa finestra compare il tasto <b>☀️ Ripristina itinerario originale</b>!</li>
     </ol>
   </section>
 
   <section id="cap10">
-    <h2>10. Sicurezza, Privacy, Backup e domande frequenti</h2>
+    <h2>10. Sicurezza, Privacy, Backup completo e domande frequenti</h2>
     <ul>
       <li><b>Dove vengono salvate le chiavi API di JSONBin e Gemini?</b> Esclusivamente nel tuo browser (chiave separata <code>guidapa_secrets_v1</code>). Non vengono mai incluse né nel codice pubblicato su GitHub né nei file <code>guidapa-backup.json</code> esportati.</li>
-      <li><b>Consiglio di sicurezza periodico:</b> anche se usi JSONBin.io, una volta ogni 1–2 settimane vai in <b>⚙️ Profilo e dati → ⬇️ Scarica backup (JSON)</b> sul computer: il file esportato include tutti i tuoi servizi, le agenzie, i siti e anche le immagini caricate nella <i>Cartelletta digitale</i> (salvate in IndexedDB), garantendoti una copia storica offline completa.</li>
-      <li><b>Aggiornamento automatico quando pubblichi una nuova versione su GitHub:</b> quando carichi una nuova versione dell'app su GitHub Pages, all'apertura compare automaticamente in alto un <b>banner di avviso con il pulsante 🔄 Aggiorna ora</b>: toccandolo, l'app attiva subito la nuova versione e ricarica la pagina. In qualsiasi momento puoi anche forzare manualmente l'aggiornamento da <b>⚙️ Profilo e dati → 🔄 Aggiorna versione app</b>.</li>
-      <li><b>Posso usare GuidaPA senza JSONBin o senza Gemini?</b> Certamente: entrambi sono facoltativi. Senza JSONBin i dati restano sul singolo dispositivo (trasferibili col file di backup JSON); senza Gemini tutte le altre funzioni (incluso il Piano Pioggia al coperto, le fatture di cortesia e i codici QR) continuano a funzionare al 100% offline.</li>
+      <li><b>Backup completo (dati + foto):</b> ogni 1–2 settimane vai in <b>⚙️ Profilo e dati → ⬇️ Scarica backup (JSON)</b>: il file esportato include sia tutti i servizi/agenzie/siti sia le immagini caricate nella Cartelletta e le foto degli scontrini salvate in <code>IndexedDB</code>, così puoi ripristinare tutto anche su un nuovo dispositivo con <b>⬆️ Ripristina backup</b>.</li>
+      <li><b>Ho aggiornato i file su GitHub ma sul telefono vedo ancora la versione precedente:</b> vai in <b>⚙️ Profilo e dati</b> e premi <b>🔄 Aggiorna versione app</b> (oppure chiudi e riapri l'app con internet attivo): la cache del Service Worker verrà svuotata e i nuovi file saranno caricati all'istante senza toccare i tuoi dati.</li>
+      <li><b>Posso usare GuidaPA senza JSONBin o senza Gemini?</b> Certamente: entrambi sono facoltativi. Senza JSONBin i dati restano sul dispositivo (trasferibili col backup JSON); senza Gemini tutte le altre funzioni (inclusi Piano Pioggia, Mappa, Calendario <code>.ics</code>, Estratto conto e codici QR) continuano a funzionare al 100% anche offline.</li>
     </ul>
   </section>
 
   <footer>
-    <b>GuidaPA</b> – Manuale Operativo per Guida Turistica (Palermo · Monreale · Cefalù) · Versione v23
+    <b>GuidaPA v21</b> – Manuale Operativo per Guida Turistica (Palermo · Monreale · Cefalù)
   </footer>
 </div>
 </body>
